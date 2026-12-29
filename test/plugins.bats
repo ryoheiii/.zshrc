@@ -1,27 +1,22 @@
 #!/usr/bin/env bats
 # 本物のTTYで、入力支援の読み込み順・再読み込み・標準補完への復帰を検査する。
 bats_require_minimum_version 1.5.0
+load zsh-home
 
 setup() {
-    export ZDOTDIR="$BATS_TEST_TMPDIR"
-    export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
-    export ZSH="${ZSH:-$HOME/.oh-my-zsh}"
-    export ZSH_CUSTOM="$ZSH/custom"
+    setup_zsh_home
     export TERM=xterm-256color
-    # 実リポジトリの PC 固有の設定はテストへ読み込まない。
-    cp "$BATS_TEST_DIRNAME/../_zshrc" "$ZDOTDIR/_zshrc"
-    cp "$BATS_TEST_DIRNAME/../starship.toml" "$ZDOTDIR/"
-    ln -s "$ZDOTDIR/_zshrc" "$ZDOTDIR/.zshrc"
     PTY_RUN="$BATS_TEST_DIRNAME/pty-run.py"
 }
 
 @test "TTYでTab検索と既存の履歴・ファイル検索が共存し、再読み込みしても重複しない" {
     [ -f "$ZSH_CUSTOM/plugins/fzf-tab/fzf-tab.plugin.zsh" ] || skip 'fzf-tab が未導入'
     command -v fzf >/dev/null || skip 'fzf が未導入'
-    # 呼び出し元の FZF_DEFAULT_OPTS に左右されず、共通設定の既定値を検査する
-    run -0 env -u FZF_DEFAULT_OPTS python3 "$PTY_RUN" zsh -i -c '
+    run -0 python3 "$PTY_RUN" zsh -i -c '
         [[ ${plugins[(i)fzf]} -lt ${plugins[(i)fzf-tab]} ]] || exit 1
         [[ ${plugins[(i)fzf-tab]} -lt ${plugins[(i)zsh-autosuggestions]} ]] || exit 1
+        # (i) は未登録でも配列長 + 1 を返すため、入力候補の読み込みも確認する。
+        (( $+functions[_zsh_autosuggest_start] )) || exit 1
         [[ ${plugins[-1]} == zsh-syntax-highlighting ]] || exit 1
         (( $+functions[fzf-tab-complete] && $+functions[_zsh_highlight] )) || exit 1
         before=$(bindkey)
@@ -51,12 +46,30 @@ setup() {
         [[ $(bindkey "^R") == *fzf-history-widget ]] || exit 1
         [[ $(bindkey "^T") == *fzf-file-widget ]] || exit 1
         [[ $(bindkey "^[c") == *fzf-cd-widget ]] || exit 1
-        [[ $(bindkey "^[^[") == *sudo-command-line ]] || exit 1
+        if __zshrc_has sudo; then
+            [[ $(bindkey "^[^[") == *sudo-command-line ]] || exit 1
+        fi
         [[ $(bindkey "^[[A") == *up-line-or-beginning-search ]] || exit 1
         [[ $(bindkey "^P") == *up-line-or-beginning-search ]] || exit 1
         [[ $(bindkey "^N") == *down-line-or-beginning-search ]] || exit 1
         [[ ${aliases[gco]} == "git checkout" ]]
     '
+    [ -z "$output" ]
+}
+
+@test "TTY で Starship はリンク先の設定を使い、zoxide は空白付きのディレクトリへ移動できる" {
+    run -0 python3 "$PTY_RUN" zsh -i -c '
+        if __zshrc_has starship; then
+            (( $+functions[prompt_starship_precmd] )) || exit 1
+            [[ $STARSHIP_CONFIG == "$1/starship.toml" ]] || exit 1
+            [[ $(starship prompt --status 42) == *"[42]"* ]] || exit 1
+        fi
+        if __zshrc_has zoxide && [ -f "$ZSH/plugins/zoxide/zoxide.plugin.zsh" ]; then
+            (( $+functions[z] && $+functions[zi] )) || exit 1
+            z "$1" || exit 1
+            [[ $PWD == "$1" ]] || exit 1
+        fi
+    ' zsh "$CONFIG_REPO"
     [ -z "$output" ]
 }
 
@@ -70,11 +83,12 @@ setup() {
 
 @test "fzf-tab 未導入と dumb 端末では標準の補完メニューを保持する" {
     mkdir "$ZDOTDIR/empty-custom"
+    local custom="$ZSH_CUSTOM"
     for mode in missing dumb; do
         if [[ $mode == missing ]]; then
             export ZSH_CUSTOM="$ZDOTDIR/empty-custom"
         else
-            export ZSH_CUSTOM="$ZSH/custom" TERM=dumb
+            export ZSH_CUSTOM="$custom" TERM=dumb
         fi
         run -0 python3 "$PTY_RUN" zsh -i -c '
             (( ! $+functions[fzf-tab-complete] )) || exit 1

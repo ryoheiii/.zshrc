@@ -3,19 +3,10 @@
 # AGENTS.md「検証と完了条件」の構文検査と起動検査を自動化し、規約のうち機械的に確かめられるものも検査する。
 
 bats_require_minimum_version 1.5.0
+load zsh-home
 
 setup() {
-    # PC 固有の設定に依存しないよう、共通設定も一時ディレクトリへコピーする。
-    CONFIG_REPO="$BATS_TEST_TMPDIR/config repo"
-    mkdir "$CONFIG_REPO"
-    ZSHRC="$CONFIG_REPO/_zshrc"
-    cp "$BATS_TEST_DIRNAME/../_zshrc" "$ZSHRC"
-    cp "$BATS_TEST_DIRNAME/../starship.toml" "$CONFIG_REPO/"
-    # ~/.zshrc を差し替えずに作業中の _zshrc を読ませる。compinit の .zcompdump もここにでき、テスト後に消える
-    export ZDOTDIR="$BATS_TEST_TMPDIR"
-    export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
-    export ZSH="${ZSH:-$HOME/.oh-my-zsh}"
-    ln -s "$ZSHRC" "$ZDOTDIR/.zshrc"
+    setup_zsh_home
 }
 
 @test "構文エラーがない" {
