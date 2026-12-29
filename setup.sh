@@ -33,8 +33,9 @@ esac
 [[ -n ${HOME:-} && $HOME == /* && -d $HOME ]] || fail 'HOME が有効な絶対パスではありません。'
 # zsh は ZDOTDIR が空文字の場合も HOME の設定を読まない。
 [[ ${ZDOTDIR-$HOME} == "$HOME" ]] || fail 'ZDOTDIR を解除するか HOME と同じ値にしてください。'
-# 呼び出し元の CDPATH による別ディレクトリの選択や標準出力の混入を防ぐ。
-repo_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+# CDPATH に依存せず、末尾の改行も含めてスクリプトの配置先を特定する。
+IFS= read -r -d '' script_dir < <(dirname -z -- "${BASH_SOURCE[0]}")
+IFS= read -r -d '' repo_dir < <(realpath -ez -- "$script_dir")
 package_archive=${2:-$repo_dir/package.tar.gz}
 source_file="$repo_dir/_zshrc"
 rc="$HOME/.zshrc"
@@ -42,7 +43,11 @@ compiled="$HOME/.zshrc.zwc"
 backup="$HOME/.zshrc.zsh-config-backup"
 
 is_installed() {
-    [[ -L $rc && $(readlink -- "$rc") == "$source_file" ]]
+    local target
+    [[ -L $rc ]] || return 1
+    # リンク先の末尾の改行も区別する。
+    IFS= read -r -d '' target < <(readlink -z -- "$rc") || return 1
+    [[ $target == "$source_file" ]]
 }
 
 # PC 固有の設定は、未作成の場合だけ説明と設定例の入ったテンプレートから用意する。
@@ -406,21 +411,34 @@ else
         [[ ! -d $file || -L $file ]] || fail "$file はディレクトリです。"
     done
 
-    # 元ファイルがあれば、現行ファイルを先に消さずに置き換える。
-    restore_file() {
-        if exists "$backup/$1"; then
-            mv -fT -- "$backup/$1" "$HOME/$1"
-        elif exists "$HOME/$1"; then
-            unlink -- "$HOME/$1"
-        fi
+    # 設定とコンパイル結果を一組として扱い、途中で失敗しても現行版と旧版を両方保持する。
+    move_settings() {
+        local name
+        for name in .zshrc .zshrc.zwc; do
+            if exists "$1/$name"; then
+                exists "$2/$name" && fail "$2/$name が既にあるため上書きしません。"
+                mv -T -- "$1/$name" "$2/$name"
+            fi
+        done
     }
-    restore_file .zshrc
-    if ! restore_file .zshrc.zwc; then
-        # 2 件目で失敗したら、設定を再び退避してリンクを戻し再試行できるようにする。
-        if exists "$rc"; then mv -T -- "$rc" "$backup/.zshrc"; fi
-        ln -s -- "$source_file" "$rc"
-        fail 'コンパイル結果を復元できなかったため、導入中の状態へ戻しました。'
-    fi
-    rmdir -- "$backup"
+    # mv が移動後に失敗した場合も、実際に移ったファイルを元へ戻す。
+    rollback_uninstall() {
+        trap '' INT TERM
+        if [[ $restoring == yes ]]; then move_settings "$HOME" "$backup"; fi
+        move_settings "$current" "$HOME"
+        rmdir -- "$current"
+    }
+    current="$backup/current"
+    mkdir -m 700 -- "$current"
+    restoring=no
+    trap rollback_uninstall EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    move_settings "$HOME" "$current"
+    restoring=yes
+    move_settings "$backup" "$HOME"
+    trap - EXIT INT TERM
+    rm -f -- "$current/.zshrc" "$current/.zshrc.zwc"
+    rmdir -- "$current" "$backup"
     printf '導入前の状態へ戻しました。新しいシェルを起動してください。\n'
 fi
