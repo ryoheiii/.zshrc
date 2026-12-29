@@ -1,144 +1,80 @@
-# AGENTS.md
+# zsh 設定の作業規約
 
-この文書は全エージェント共通の正本である。エージェント固有の設定より先に読み、
-矛盾する場合は安全側の指示を優先する。コメント、ドキュメント、完了報告は日本語で記述する。
+全エージェント共通の正本。固有設定より先に読み、矛盾する場合は安全側を優先する。
+コメント・文書・完了報告は日本語で書く。
 
-## リポジトリと変更範囲
+## 作業開始
 
-個人用の zsh 設定である。共通設定は `_zshrc` 1 つで管理し、PC 固有の設定は同じディレクトリの Git 管理外ファイルへ分離する。
-
-| ファイル | 役割 |
-|---|---|
-| `_zshrc` | 汎用の設定。`~/.zshrc` はこのファイルへの symlink である。環境・ツール固有の設定はガードで囲み、該当しない環境では何もしない |
-| `_zshrc.env.local` | PC 固有の環境変数・PATH。共通 PATH 設定後、ツール初期化と非対話ガードの前に読み込む。Git 管理外 |
-| `_zshrc.local` | PC 固有の alias・関数など。「その他」節の WSL 設定後、対話用設定の最後に読み込む。Git 管理外 |
-| `_zshrc.env.local.template`・`_zshrc.local.template` | 説明と無効化した設定例。`setup.sh` の install・update・オフライン展開時に未作成のローカル設定へコピーする |
-
-ローカル設定の読み込みは symlink 解決後の `_zshrc` の配置先を基準にする。読み込みが失敗の終了状態で戻った場合は警告して共通設定を継続する。
-テストは実際のローカル設定を読み書きしないよう、共通設定・セットアップ・テンプレートを一時ディレクトリへコピーして実行する。
-
-変更は依頼された目的を達成する範囲に限定し、依頼のないファイルへ変更を便乗させない。
+- `git status --porcelain` と差分を控える。既存の変更を上書き・破棄・整形しない。
+- 依頼に必要な箇所だけ調査・変更・検証する。失敗は原因を切り分け、修正して再検証する。
+  調査で解消できない重要な仕様判断、範囲拡大、未承認の破壊的操作・外部公開は事前に確認する。
+- 秘密情報・資格情報・個人情報は出力・ログ記録・コミットしない。見つけたら場所と対処方針だけを伝える。
+- `~/.zshrc` はメインの `_zshrc` への symlink。保存直後から新しいシェルに影響する。
+  実環境へのインストールや設定の差し替えは行わず、現在のシェルでの `zns` はユーザーに任せる。
 
 ## zsh 設定の規約
 
-- 設定は既存のセクション（環境変数、基本設定、プロンプト、シェル変数、関数、alias、
-  キーバインド、補完ルール、その他）へ置き、同じ分類の設定を離れた場所へ重複させない。
-  節はこの順に並び、環境変数節だけが非対話ガードより前にある。「その他」には WSL 固有の設定
-  （`### WSL` ブロック）がある。OS ごとに分かれる設定は、その設定を置く節で `case ${OSTYPE}` 分岐
-  （`linux*`）に入れる（現在は alias 節の `ls` の alias だけ）。標準でない場所に入れたツールの PATH は、
-  環境変数節の「カスタムインストール先」（非対話ガードより前）にまとめて置く。
-- 各設定の直前に日本語コメントで目的を書き、既存のコメント様式に揃える。
-- zsh は非対話シェル（`zsh -c`、スクリプト、ssh のリモートコマンド）では `.zshrc` を読まない。
-  ただし Claude Code や Codex のシェルスナップショットのように、非対話シェルから `~/.zshrc` を
-  明示的に source する場合は、非対話ガード `[[ -o interactive ]] || return 0` より前だけが
-  実行される（対話シェルでないため、終了状態 0 で return する。この 1 行は後述の `if … fi` 規則の
-  例外）。エージェントのシェルにも必要な環境変数と PATH はこの行より前に置く。この行より後の
-  alias・関数・setopt は対話シェル専用であり、エージェントのシェルでは使えない前提で扱う。
-  スナップショットに取り込まれる範囲はエージェントで異なる（2026-10 時点: Claude Code は関数・
-  setopt・alias と PATH だけ、Codex は export された環境変数もすべて取り込む）。
-- WSL 固有の設定（`umask`、`DISPLAY`、`LC_ALL` など）は「その他」節の `### WSL` ブロックの
-  WSL 判定（`if`）の中に置く。このブロックは、非対話で source する呼び出し元の `umask`・`LC_ALL` を
-  上書きしないよう、意図して非対話ガードより後に置いている。macOS 向けの設定（`darwin*` 分岐）は
-  2026-10 に削除した。
-- 環境・ツール固有の設定は、無い環境では何もしない（エラーも出さない）ようガードで囲む。
-  コマンドの有無は環境変数節の先頭にある関数 `__zshrc_has` で調べる（`command -v`・`type` は
-  WSL では無いコマンド 1 つにつき `/mnt/c` 配下の探索に 0.1 秒前後かかり、`$+commands` は PATH を
-  変えるたびにハッシュ表を作り直すので使わない。`__zshrc_has` は `/mnt/<1 文字>/` 配下を探さない）。ファイル・ディレクトリは `[ -f ]`・`[ -d ]`・
-  `[ -s ]` で判定する。ガードは `if …; then … fi` で書き、`cond && cmd` は使わない（最終行に
-  来ると source の終了状態が 1 になる。source の終了状態が 0 であることは `bats test` で検査する）。
-  `typeset -gU path PATH` は環境変数節の `__zshrc_has` の直後（最初の PATH の変更より前）に置く。
-- パスは `$HOME` で書き、ユーザー名を含む絶対パスを残さない。
-  トークン・鍵・資格情報を設定へ書かない。
-- 既存の alias・関数・キーバインドを削除・改名するときは、それに依存する定義
-  （例: `erestart` は `ekill` と `estart` に依存する）も確認する。
-- 以上の規約はエージェントが追加・変更する行に適用する。既存の不一致とユーザーの未コミット変更は、
-  依頼がない限り移動・統合・書き換えしない。
-- `_zshrc` の変更で README.md の記述（alias・関数・キーバインドの表、
-  前提ツール、導入手順、PATH の並び、既知の注意点など）が実態と合わなくなる場合は、同じ作業で
-  README.md の該当箇所だけを更新する。これは便乗変更に当たらない。`_zshrc:NN` などの行番号の
-  追従は不要で、該当箇所以外の README の整形・書き換えはしない。
-
-## 安全と作業の継続
-
-- 作業開始時に `git status --porcelain` で既存差分を確認し、完了時の比較のために控えておく。
-  ユーザーや他セッションの変更を上書き・破棄・整形しない。
-- 秘密情報、資格情報、個人情報を出力・ログ記録・コミットしない。
-  発見した場合は内容を表示せず、場所と対処方針だけを報告する。
-- 依頼範囲の調査・編集・検証と、その変更に起因する失敗の修正・再検証は継続して行う。
-  実装の初稿で止めず、完了条件まで進める。既に承認された操作の再確認は不要である。
-- 結果を大きく左右する不明点は、まず読み取り調査で解消する。
-  解消できない仕様判断、範囲拡大、未承認の破壊的操作・外部公開が必要な場合に確認する。
+- 共通設定は [_zshrc](_zshrc)、プロンプトの表示は [starship.toml](starship.toml) に置く。
+  既存の節の順序を守り、同じ分類の設定をまとめ、設定直前の日本語コメントに目的を書く。
+- 環境変数と PATH は `[[ -o interactive ]] || return 0` の前に置く。
+  非対話シェルから明示的に source した場合はここまでで正常終了する。alias・関数・オプションは対話用。
+- `typeset -gU path PATH` は `__zshrc_has` の直後、最初の PATH 変更より前に置く。
+  標準外の導入先は「カスタムインストール先」にまとめる。パスには `$HOME` を使う。
+- ツールがない環境では何もしない。コマンドは Windows ドライブの探索を省く `__zshrc_has`、
+  ファイルやディレクトリは `[ -f ]`・`[ -s ]`・`[ -d ]` で調べる。
+  単独の `条件 && 処理` で source を失敗させないよう、ガードは `if …; then … fi` で書く。
+- OS 分岐は該当の節の `case ${OSTYPE}`、WSL 固有の処理は「その他」の `### WSL` 内に置く。
+  呼び出し元の umask・ロケール・端末設定を保つ。alias・関数・キーの変更時は依存する定義も確認する。
+- PC 固有の設定は symlink 解決後の `_zshrc` と同じディレクトリから読む。
+  `_zshrc.env.local` は共通 PATH の後、ツール初期化の前、`_zshrc.local` は WSL 設定後の最後に読む。
+  読み込みに失敗したら警告し、共通設定を続ける。
+- ローカル設定は Git 管理外。説明と無効な例だけを同名の `.template` に置く。
+  [setup.sh](setup.sh) の install・update・オフライン展開では未作成のファイルだけを用意する。
+- 動作や手順が変われば [README.md](README.md) と [操作](docs/usage.md)・[導入](docs/tools.md) の該当箇所を更新する。
 
 ## Git 運用
 
-- 単一ユーザーのリポジトリであり、`main` へ直接コミットしてよい。
-  コミットと push は依頼があるときだけ行う。
-- コミットには今回自分が加えた変更だけを含める。`git add -A`・`git add .`・`git commit -a` は
-  使わず、ファイル名を指定してステージする。作業開始時に既に変更・追加されていたファイルは、
-  自分も編集した場合を含めてステージせず、扱いをユーザーに確認する。
-- コミットは小さな論理単位とし、整形とロジック変更を混在させない。
-- 明示指示のない rebase・squash・履歴改変、`git push --force`、`git branch -D` を行わない。
-- コミットメッセージは Conventional Commits の日本語形式（`type(scope): 要約`）で書き、
-  `Co-Authored-By` トレーラーを付けない。type は `feat` / `fix` / `docs` / `style` /
-  `refactor` / `chore`。`scope` は任意で、変更対象が明確になる場合だけ付ける。
-  既存履歴は英語の自由形式だが書き換えず、新規コミットから本形式とする。
-- worktree で進めるタスクは `.claude/worktrees/<name>`（gitignored）に `origin/main` から作り、
-  x-ship で `main` へ fast-forward マージして push したあと、同じ作業で worktree とブランチを
-  削除する。worktree の `_zshrc` は `~/.zshrc` の symlink 先ではないため、マージするまで実環境に
-  反映されない。マージ時もメインチェックアウトの未コミット変更は保持する。
+- コミット・push は依頼時のみ。小さな変更は `main` へ直接コミットできる。
+- マージまでの依頼は `git worktree list` とブランチを確認し、今回の worktree があれば再利用する。
+  新規なら `git fetch origin` 後に `git worktree add --no-track -b <branch> .claude/worktrees/<name> origin/main` で作成する。
+  実装前に対象のテストを実行し、変更前の結果を控える。
+- 今回の変更だけをファイル名指定でステージする。開始時に変更・追加済みのファイルは自分も編集した場合を含め、
+  ステージせず扱いを確認する。`git add -A`・`git add .`・`git commit -a` は使わない。
+- 整形とロジック変更を分け、論理単位で `type(scope): 日本語の要約` を使う。scope は任意。
+  type は feat / fix / docs / style / refactor / chore。`Co-Authored-By` は付けない。
+- 明示指示のない rebase・squash・履歴改変・強制 push・`git branch -D` は行わない。
+  worktree からのマージは [x-ship](.claude/skills/x-ship/SKILL.md) で最終レビュー後に `main` へ fast-forward し、
+  push 後に今回の worktree とブランチを削除する。メインの未コミット変更を保つ。
 
 ## 検証と完了条件
 
-`_zshrc` または `test/zshrc.bats` を変更した場合は、リポジトリルートで回帰テストを実行し、
-全件 `ok` になることを確認する（bats-core 1.5 以上。テストの内容は `test/zshrc.bats` を見る）。
+- `_zshrc`・Starship・セットアップ・テンプレート・テストの変更はルートで `bats test` を実行する
+  （bats-core 1.5 以上、Python 3.9 以上）。全件の成否とスキップを確認する。`setup.sh` は `bash -n setup.sh` も実行する。
+- テストは [セットアップ用](test/setup-tools.bash)・[zsh 用](test/zsh-home.bash) の一時コピーで行い、
+  実際のローカル設定を読み書きしない。Bats がない場合は下の起動検査を行い、未実施の検証を明記する。
+- 文書・エージェント設定だけなら参照先・コマンド・記述の整合性を確認する。
+  変更した JSON は `jq empty .claude/settings.json`、TOML は Python 3.11 以上の `tomllib` などで読み込む。
+- 最後に `git status --porcelain` と `git diff` を開始時と比較し、自分の一時ファイルだけを片付ける。
+  意図しない並行変更は戻さずファイル名を伝える。検証結果、README への影響、未検証事項と理由を報告する。
+  動作・整合性を確認できなければ完了扱いにしない。
 
 ```sh
-bats test
+(
+  set -eu
+  d=$(mktemp -d)
+  trap 'rm -rf -- "$d"' EXIT
+  cp _zshrc starship.toml "$d/"
+  ln -s _zshrc "$d/.zshrc"
+  export HOME="$d" ZDOTDIR="$d" ZSH="$d/no-omz" PATH=/usr/bin:/bin
+  zsh -n "$d/_zshrc"
+  zsh -df -c 'source "$ZDOTDIR/.zshrc" && (( ! $+aliases[zns] ))' 2>"$d/noninteractive.err"
+  zsh -di -c 'alias zns >/dev/null && zns' 2>"$d/interactive.err"
+  test ! -s "$d/noninteractive.err" && test ! -s "$d/interactive.err"
+)
 ```
 
-テストは次の構文検査と起動検査に加え、規約のうち機械的に確かめられるもの（非対話シェルから
-source すると非対話ガードで止まり終了状態が 0 であること、対話シェルで source し直しても終了状態が
-0 であること、常に定義する関数・alias、`typeset -gU path PATH` の位置、作業用のグローバル変数を
-残さないこと、`up` の動作、ユーザー名入りの絶対パスが無いこと）も検査する。`bats` が無い環境では次を手動で実行し、
-`rc=0` かつ stderr に出力がないことを確認する。
+## エージェント設定
 
-```sh
-# 構文検査
-zsh -n _zshrc
-
-# 対話シェルとしての起動検査。~/.zshrc を差し替えずに作業中のファイルを読み込み、
-# 非対話ガードより後の alias (zns) が定義されたことで、ガードを越えて読まれたと判定する
-f="$(git rev-parse --show-toplevel)/_zshrc"
-d=$(mktemp -d) && ln -s "$f" "$d/.zshrc" && test -r "$d/.zshrc" && ZDOTDIR="$d" zsh -i -c 'alias zns >/dev/null'; echo "rc=$?"; rm -f "$d/.zshrc" "$d/.zcompdump"; rmdir "$d"
-```
-
-起動検査の `compinit` は `$ZDOTDIR/.zcompdump` を一時ディレクトリに作るため、上記のとおり削除する。
-
-起動検査は `fnm`・`compinit` など実環境のツールを呼ぶため、
-警告が出た場合は今回の変更に起因するものかを切り分けて報告する。
-zsh 設定ファイルとテストを含まない変更（`README.md`、`AGENTS.md`、`CLAUDE.md`、`.claude/`、`.codex/`、
-`.gitignore` など）では、参照先とコマンドの実在、記述どうしの整合性を確認し、
-`bats test` は要求しない。`.claude/settings.json` と `.codex/config.toml` を変更した場合は、
-JSON と TOML として読み込めることも確認する
-（`jq . .claude/settings.json`、`python3 -c 'import tomllib; tomllib.load(open(".codex/config.toml", "rb"))'`）。
-
-`~/.zshrc` は作業中の `_zshrc` への symlink なので、保存した変更は新しく起動する
-シェルへ即座に反映される（`~/.zshrc.zwc` は元ファイルより古ければ無視される）。
-壊れた状態のまま保存して放置しない。現在のシェルへの再読み込み（`zns`）はユーザーが行う。
-
-最後に `git status --porcelain` と `git diff` を作業開始時の状態と比べ、増えた差分が今回意図した
-変更だけであることを確認する。他セッションの並行変更などで増えていた場合は戻さず、
-ファイル名を報告する。そのうえで、実行した検証、README.md への影響の有無、未検証事項と理由を
-日本語で簡潔に報告する。動作・整合性を確認できなければ完了扱いにしない。
-
-## エージェント設定とスキル
-
-- 共通方針は本書に置く。エージェント固有の設定は `.claude/`・`.codex/` に置き、
-  規約を複製せず本書を参照する。実在しない参照を作らない。
-- Claude Code: `CLAUDE.md` が本書を import する。固有の設定ファイルは `CLAUDE.md` を参照する。
-- Codex: [.codex/README.md](.codex/README.md) を参照する。
-- 共通スキルの正本は `.claude/skills/<name>/SKILL.md`。`.codex/skills` は `.claude/skills` への
-  symlink とし、内容を複製しない。一覧と用途は [.codex/README.md](.codex/README.md) にある。
-  スキルは明示されたとき、または依頼に必要なときに使い、計画・レビュー・ship をすべての編集へ
-  自動適用しない。Codex による外部レビューは `.claude/scripts/codex-review.sh` を通して
-  read-only サンドボックスで実行し、成果物をコミットしない。
+[CLAUDE.md](CLAUDE.md) は本書を import する。Codex 固有の設定と共有スキルは
+[.codex/README.md](.codex/README.md) を参照する。規約を複製せず、スキルは明示時または必要時だけ使う。
+外部レビューは [codex-review.sh](.claude/scripts/codex-review.sh) を通して read-only で実行し、成果物はコミットしない。

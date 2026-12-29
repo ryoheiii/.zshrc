@@ -5,31 +5,16 @@ allowed-tools: Bash, Read, Grep, Glob, Edit, Write, Skill, ExitWorktree
 disable-model-invocation: true
 ---
 
-現在のブランチの変更をコミットし、検証 → 最終レビューゲート → `main` への fast-forward マージ →
-push → 後片付けまでを一気通貫で行う。
-
-## 引数
-
-- `$ARGUMENTS`: コミットメッセージや変更概要の補足（任意）。
-  `--no-push` を含む場合は push だけを省略し、main へのローカルマージと後片付けまで行う
-  （push は後でメインチェックアウトから `git push origin main` を実行する）。
-
 ## 前提とルール
 
 - [AGENTS.md](../../../AGENTS.md) の「Git 運用」「検証と完了条件」に従う。
-- タスク worktree のブランチから実行する。main 上では実行しない。
-  main へのマージは `--ff-only` とし、マージコミットを作らない。force push をしない。
-- fixup / squash などの履歴改変は **ユーザーの明示指示がある場合のみ** 行う。
-- コミットメッセージは Conventional Commits の日本語形式。`Co-Authored-By` トレーラーを付けない。
-- メインチェックアウト（`~/.zshrc` の symlink 先）にあるユーザーの未コミット変更は保持する。
-  マージはそれらのファイルに触れない場合だけ進める。
-- 各ステップは独立したシェルで実行されるため、変数はステップ内で解決する。
-- Claude Code の EnterWorktree セッション内では、worktree 隔離のため `git -C` や `$(git …)` を含む
-  複合コマンドが拒否される。Step 4 までは worktree 内で行い、final レビューを始める前に
-  ExitWorktree（`keep`）でメインチェックアウトのセッションへ戻る。以降の final レビュー
-  （既存の承認記録の失効を含む）、承認記録の作成、Step 5 以降の各 bash ブロックは、先頭に
-  `cd <TASK_WORKTREE> &&` を付けて実行する。Codex は worktree 内でそのまま実行する。
-- このリポジトリに CI はない。push 後はリモートの `main` がマージ後のローカル `main` と一致することで確認する。
+  タスク worktree で実行し、メインチェックアウトの変更は保持する。
+- `$ARGUMENTS` は変更概要の補足。`--no-push` なら Step 6 で `SHIP_PUSH=no` を指定する。
+  ローカルマージと後片付けまで行い、後日の push はメインから `git push origin main` で行う。
+- Claude Code の EnterWorktree では `git -C` と `$(git …)` が制限される。
+  Step 4 の後、final レビュー開始前に ExitWorktree（`keep`）で戻る。
+  以後は承認記録の失効・作成を含め、各ブロックを `cd <TASK_WORKTREE> &&` 付きで実行する。
+  Codex はタスク worktree で続行する。
 
 ## 手順
 
@@ -54,28 +39,16 @@ git rev-parse --absolute-git-dir
 
 ### 2. 論理単位コミット
 
-- 変更を小さな論理単位に分け、ファイル名を指定してステージしてコミットする
-  （`git add -A`・`git add .`・`git commit -a` は使わない）。整形とロジック変更を混在させない。
-- `$ARGUMENTS` があればメッセージの参考にする。
-- 検証中に生成された意図しないファイル（`.zcompdump*`、`*.zwc` など）を
-  コミット対象に含めない（`git status --porcelain --ignored` で確認）。
+`git status --porcelain --ignored` で生成物を確認し、今回の変更だけを論理単位でコミットする。
 
 ### 3. 履歴確認
 
-`git log --oneline main..HEAD` で履歴を確認する。整理（fixup/squash）が望ましい場合は
-**提案のみ** 行い、ユーザーの明示指示があった場合に実施する。
+`git log --oneline main..HEAD` で意図したコミットだけが含まれることを確認する。
 
 ### 4. 検証
 
-「検証と完了条件」に従い、変更範囲に対応する検査を実行する:
-
-- `_zshrc` または `test/zshrc.bats` を含む変更: worktree のルートで `bats test` を実行し、全件 `ok` を
-  確認する（`bats` が無ければ「検証と完了条件」の手動の構文検査・起動検査で代える）。
-  README.md の該当箇所が追従しているかも確認する。
-- 文書・エージェント設定だけの変更: 参照先とコマンドの実在、記述どうしの整合性。
-  `.claude/settings.json` は `jq .`、`.codex/config.toml` は `tomllib` で読み込めることも確認する。
-
-失敗したら修正 → コミット → 再検証。**通るまで先へ進まない**。
+[検証と完了条件](../../../AGENTS.md#検証と完了条件) に従い、変更範囲に対応する検査を実行する。
+失敗したら修正・コミット・再検証し、合格してから次へ進む。
 
 ### 5. 最終レビューゲート（fail-closed）
 
@@ -185,7 +158,6 @@ test "$(git rev-parse --show-toplevel)" = "$TASK_WORKTREE"
 git merge-base --is-ancestor "$TASK_BRANCH" main
 cd "$MAIN_ROOT"
 git worktree remove "$TASK_WORKTREE"
-git worktree prune
 # -d は upstream を優先する。main への取り込み確認済みの対象だけ解除する。
 if [ -n "$(git for-each-ref --format='%(upstream)' "refs/heads/$TASK_BRANCH")" ]; then
   git branch --unset-upstream "$TASK_BRANCH"
@@ -193,13 +165,8 @@ fi
 git branch -d "$TASK_BRANCH"
 ```
 
-- タスクブランチは push しない運用なので、リモートブランチの削除は行わない。手動で push していた
-  場合は、未マージのコミットがないことを確認したうえでユーザーの指示で削除する。
-- Claude Code では「前提とルール」のとおり ExitWorktree（`keep`）で戻った後に、このスクリプトを
-  `cd <TASK_WORKTREE> &&` 付きで実行する。ExitWorktree（`remove`）は使わない
-  （ship-state を読む前に worktree が消えるため）。
-- `-D` は使わない。削除が拒否されたら原因を確認して報告する。
-- 承認記録と ship 状態は worktree の Git 管理ディレクトリにあり、worktree と一緒に消える。
+- 削除が拒否されたら原因を確認して報告する。強制削除や他の worktree の整理は行わない。
+- 承認記録と ship 状態は worktree と一緒に消える。今回のレビュー用一時ディレクトリも片付ける。
 
 ### 9. 報告
 
