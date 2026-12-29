@@ -17,18 +17,18 @@
 | Ctrl+K / Ctrl+W | 行末まで / 直前の単語を削除 |
 | Ctrl+L | 画面を再描画 |
 | Ctrl+X Ctrl+E | 入力中のコマンドをエディターで編集 |
-| Esc を2回 | 入力中または直前のコマンドへ sudo を付ける。Enter で実行 |
+| Esc を2回 | `sudo` がある場合、入力中または直前のコマンドへ `sudo` を付ける。Enter で実行 |
 | `z <名前>` / `zi` | 訪問したディレクトリへ移動 / fzf で候補を選択 |
 | `up` / `..` | 親ディレクトリへ移動 |
 | `up <名前>` | カレント自身も含め、上位の最も近い同名ディレクトリへ移動 |
 | `cd -1` / `cd -<Tab>` | 直前のディレクトリへ / 移動履歴から選択 |
 
 fzf と入力候補・色分けは、対応ツールが導入されており、行編集できる端末の場合に有効です。
+候補に共通する先頭部分がある場合は、最初の Tab でそこまで補完し、次の Tab で検索画面を開きます。
 fzf がなければ Ctrl+R は標準の履歴検索、Ctrl+T / Alt+C は emacs キーマップの標準動作になります。
 fzf の選択は Esc / Ctrl+C でキャンセルできます。入力候補は Enter だけでは採用されません。
 補完候補の表示中の `<` / `>` はグループ切替に使うため、検索文字としては入力できません。
 別のキーにするには `_zshrc.local` で `zstyle ':fzf-tab:*' switch-group ',' '.'` のように設定します。
-`cd` のプレビューは端末の幅が 60 桁未満なら表示しません。
 Alt 系のキーは端末側のショートカット設定にも依存します。
 Oh My Zsh がない場合は zsh 標準の emacs キーマップとなり、↑ / ↓ と Ctrl+p / Ctrl+n は通常の履歴移動になります。
 
@@ -51,21 +51,59 @@ Linux の `ls` は色・種別記号付きで、標準の名前順に並べま�
 `la` と `lla` は `.` / `..` を省きます。
 `cp`・`mv`・`ln` は上書きを確認します。素のコマンドが必要なら `command cp` などを使います。
 Git の alias は Oh My Zsh の [git プラグイン](https://github.com/ohmyzsh/ohmyzsh/tree/master/plugins/git)を使い、展開後のコマンドに補完が働きます。
-VS Code の短縮は `code` が利用できる場合だけ定義します。クリップボードへコピーするパスは Linux 形式です。
+展開には形式に応じた `tar`・`unzip`・`7z` などが必要です。コピーには利用可能なクリップボードが必要です。
+WSL では Windows の `clip.exe`・`powershell.exe` に対応し、パスは Linux 形式のままです。
+
+## 端末での表示
+
+Starship はホームの `~` 以外を省略せず、入力と同じ行に現在地・Git のブランチ・変更状態・rebase などの進行状態を表示します。
+長いパスや入力は端末で折り返します。時間のかかったコマンドには実行時間、失敗時には終了コードと赤い記号が付きます。
+SSH 接続時はユーザーとホスト、root ではユーザーも表示します。
+
+補完候補の色は `ls` と同じ `LS_COLORS` を使い、fzf の画面（Tab 補完、Ctrl+R、Ctrl+T、Alt+C、`zi`）は fzf 既定の配色で表示します。
+`FZF_DEFAULT_OPTS` が未指定なら `--no-unicode` を設定し、fzf の目印や罫線を ASCII に統一して、`▌` や `─` のような
+曖昧幅の記号を全角で表示する端末設定でも位置がずれないようにします。
+Tab 補完の検索画面は入力行の下に、候補数に応じた高さ（最大で画面の約 2/3）で表示します。
+`cd` のプレビューは右半分に出し、端末の幅が 60 桁未満なら候補の表示幅を優先して隠します。
+
+WSL では `/mnt` 配下などで緑の背景が付く、他ユーザー書き込み可のディレクトリ（`ow`）を
+`ls` と補完候補の両方で通常のディレクトリ（`LS_COLORS` の `di`）と同じ配色にします。
+`di` が複数ある場合は GNU ls と同じく最後の指定を使います。
+
+配色を変えたい場合は `_zshrc.local` で `FZF_DEFAULT_OPTS`（明るい背景なら `--no-unicode --color=light` など）や
+`LS_COLORS` を上書きしてください。`FZF_DEFAULT_OPTS` には色や記号などの表示用オプションだけを入れます
+（`--height` や `--bind` は Tab 補完の動作を変えます）。fzf の `--no-bold` は fzf 自身の強調だけに効き、
+`LS_COLORS` 由来のディレクトリ名の太字は変わりません。
+
+RLogin の黒背景でも読めるよう、SSH 接続時のホスト名には太字や淡色を使わないシアンを指定しています。
+RLogin の接続設定で文字コードを `UTF-8`、Terminal を `xterm-256color` に揃えると 256 色の配色になります。
+`TERM` は `_zshrc` で上書きしません。
+端末の動作と `TERM` の不一致については [RLogin 公式の説明](https://kmiya-culti.github.io/RLogin/faq.html)を参照してください。
+
+### VS Code と WSL
+
+WSL の Linux 側の PATH で `code` を見つけた場合、`vsc` で現在のフォルダーを開けます。
+`vscr .` は既存ウィンドウを再利用し、`vscn .` は新しいウィンドウを開きます。
+このプラグインは VS Code 本体や拡張機能をインストールせず、既存の `code` を短縮します。
+Windows 側の `/mnt/<ドライブ>/` にしか `code` がない場合は、起動時の遅い探索を避けるため読み込みません。
+その場合も `code .` 自体は直接利用できます。
+
+VS Code の WSL 接続先では「Terminal: Select Default Profile」で zsh を選ぶと、この設定を使えます。
+成功・失敗表示や出力コピーを提供する [Shell Integration](https://code.visualstudio.com/docs/terminal/shell-integration) は
+VS Code が通常自動で有効にします。ターミナルタブの詳細で状態を確認でき、追加の source は通常不要です。
+VS Code 側の補完ポップアップが Tab を受け取る場合は、`terminal.integrated.suggest.enabled` を無効にすると
+zsh / fzf-tab の補完操作に統一できます。
 
 ## 設定と注意点
 
-- Starship は現在地、Git ブランチと変更状態、時間のかかったコマンドの実行時間を表示します。
-- コマンドが失敗すると終了コードと赤い記号を表示します。SSH 接続時はユーザーとホスト、root ではユーザーを表示します。
 - 履歴は `~/.zsh_history` に最大 10,000 件保存し、シェル間で共有します。重複を整理し、先頭が空白の入力は保存しません。
 - `!!` などの履歴展開は編集画面に戻してから実行します。ファイル名やコマンドの自動修正確認は出しません。
 - `LANG`・`LC_ALL`・`TERM`・`DISPLAY`・umask は呼び出し元から引き継ぎます。WSL の X 認証ファイルは未指定時だけ補います。
-- 補完候補の色は `ls` と同じ `LS_COLORS` を使います。WSL では `/mnt` 配下の他ユーザー書き込み可ディレクトリを通常のディレクトリと同じ配色にします。
-- fzf の画面は、`FZF_DEFAULT_OPTS` が未指定なら `--no-unicode` で目印と罫線を ASCII に統一します。配色の変更は `_zshrc.local` で上書きします（表示用のオプションだけを入れます）。
 - 改行で終わらない出力は zsh 標準の印で示し、プロンプトと重ならないようにします。
 - SSH 補完は zsh 標準の処理に任せます。ハッシュ化された `known_hosts` から元のホスト名は復元できません。
 - `zns` はコンパイルファイルを作りません。以前の `~/.zshrc.zwc` は設定本体より古ければ無視されます。
-- `zns` では Oh My Zsh・補完・Starship を再初期化しません。補完・プラグイン・ツールの変更後は `exec zsh` で起動し直します。
+- `zns` では Oh My Zsh・補完・Starship を再初期化しません。出力をリダイレクトしても初期化済みの Starship を保持します。
+- 補完・プラグイン・ツールの変更後は `exec zsh` で起動し直します。
 - `zns` は fnm で選択中の Node.js と PATH を保持します。新しいシェルの Node.js は独立して切り替えられます。
 - PC 固有の proxy・PATH は `_zshrc.env.local`、alias・関数は `_zshrc.local` へ記入します。[PC 固有のカスタマイズ](../README.md#pc-固有のカスタマイズ)を参照してください。
 - 非対話で明示的に source した場合は PATH・fnm・未指定の場合の EDITOR と FZF_DEFAULT_OPTS、`_zshrc.env.local` を適用し、対話用の `_zshrc.local` や補完・画面操作用の拡張は読み込みません。
