@@ -6,7 +6,7 @@
 | スキル | 使うとき |
 |---|---|
 | [x-codex-review-impl](../.claude/skills/x-codex-review-impl/SKILL.md) | 差分の外部レビュー。`step` は途中確認、`final` はマージ前の承認 |
-| [x-ship](../.claude/skills/x-ship/SKILL.md) | worktree のコミット・検証・最終レビュー・マージ・push・後片付け |
+| [x-ship](../.claude/skills/x-ship/SKILL.md) | worktree の検証・最終レビューから PR または fast-forward での反映・後片付けまで |
 
 [レビュー用スクリプト](../.claude/scripts/codex-review.sh) は `codex exec` を read-only で実行する。
 モデルと推論の強度はユーザー設定を使い、必要なら `CODEX_REVIEW_MODEL` と `CODEX_REVIEW_EFFORT` で指定する。

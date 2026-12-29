@@ -33,7 +33,9 @@ esac
 [[ -n ${HOME:-} && $HOME == /* && -d $HOME ]] || fail 'HOME が有効な絶対パスではありません。'
 # zsh は ZDOTDIR が空文字の場合も HOME の設定を読まない。
 [[ ${ZDOTDIR-$HOME} == "$HOME" ]] || fail 'ZDOTDIR を解除するか HOME と同じ値にしてください。'
-repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+# CDPATH に依存せず、末尾の改行も含めてスクリプトの配置先を特定する。
+IFS= read -r -d '' script_dir < <(dirname -z -- "${BASH_SOURCE[0]}")
+IFS= read -r -d '' repo_dir < <(realpath -ez -- "$script_dir")
 package_archive=${2:-$repo_dir/package.tar.gz}
 source_file="$repo_dir/_zshrc"
 rc="$HOME/.zshrc"
@@ -41,7 +43,11 @@ compiled="$HOME/.zshrc.zwc"
 backup="$HOME/.zshrc.zsh-config-backup"
 
 is_installed() {
-    [[ -L $rc && $(readlink -- "$rc") == "$source_file" ]]
+    local target
+    [[ -L $rc ]] || return 1
+    # リンク先の末尾の改行も区別する。
+    IFS= read -r -d '' target < <(readlink -z -- "$rc") || return 1
+    [[ $target == "$source_file" ]]
 }
 
 # PC 固有の設定は、未作成の場合だけ説明と設定例の入ったテンプレートから用意する。
@@ -75,6 +81,9 @@ sync_repo() {
         [[ ! -L $directory && -d $directory/.git ]] || fail "$directory は通常の Git checkout ではありません。"
         [[ $(git -C "$directory" config --get remote.origin.url) == "$url" ]] || fail "$directory の origin が公式 URL と異なります。"
         if [[ $action == update ]]; then
+            # 作業用ブランチや detached HEAD に公式 master を取り込まない。
+            [[ $(git -C "$directory" symbolic-ref -q HEAD) == refs/heads/master ]] ||
+                fail "$directory の master ブランチに切り替えてから更新してください。"
             require_clean_repo "$directory"
             git -C "$directory" pull --ff-only origin master
         fi
@@ -186,7 +195,8 @@ packing_package() (
     validate_package "$root"
     # 一時ファイルは出力先と同じファイルシステムに作り、圧縮成功後だけ公開する。
     temporary=$(mktemp "${package_archive}.XXXXXX")
-    tar -czf "$temporary" -C "$staging" zsh-package
+    # 配布元のユーザー名やグループ名、個別の ID は記録しない。
+    tar --owner=0 --group=0 --numeric-owner -czf "$temporary" -C "$staging" zsh-package
     mv -fT -- "$temporary" "$package_archive"
     temporary=''
     printf '梱包しました: %s\n設定リポジトリと一緒に配布してください。\n' "$package_archive"
@@ -391,14 +401,44 @@ else
     # 別の設定へ差し替えられていたら、触らずに止まる。
     [[ -d $backup && ! -L $backup ]] || fail 'このスクリプトによる退避先がありません。'
     is_installed || fail "$rc のリンク先が変わっています。自動復元を中止しました。"
-    for name in .zshrc .zshrc.zwc; do
-        [[ ! -d $backup/$name || -L $backup/$name ]] || fail "$backup/$name はディレクトリです。"
+    # 権限不足で退避したファイルが見えないと、元の設定がないと誤認してしまう。
+    [[ -r $backup && -w $backup && -x $backup ]] || fail "$backup を確認・変更できません。"
+    # 復元後に退避先が空にならない場合は、設定を変更する前に止める。
+    shopt -s dotglob nullglob
+    for file in "$backup"/*; do
+        [[ $file == "$backup/.zshrc" || $file == "$backup/.zshrc.zwc" ]] ||
+            fail "$backup に退避した設定以外のファイルがあります。"
+        [[ ! -d $file || -L $file ]] || fail "$file はディレクトリです。"
     done
-    if exists "$compiled"; then unlink -- "$compiled"; fi
-    unlink -- "$rc"
-    for name in .zshrc .zshrc.zwc; do
-        if exists "$backup/$name"; then mv -- "$backup/$name" "$HOME/$name"; fi
-    done
-    rmdir -- "$backup"
+
+    # 設定とコンパイル結果を一組として扱い、途中で失敗しても現行版と旧版を両方保持する。
+    move_settings() {
+        local name
+        for name in .zshrc .zshrc.zwc; do
+            if exists "$1/$name"; then
+                exists "$2/$name" && fail "$2/$name が既にあるため上書きしません。"
+                mv -T -- "$1/$name" "$2/$name"
+            fi
+        done
+    }
+    # mv が移動後に失敗した場合も、実際に移ったファイルを元へ戻す。
+    rollback_uninstall() {
+        trap '' INT TERM
+        if [[ $restoring == yes ]]; then move_settings "$HOME" "$backup"; fi
+        move_settings "$current" "$HOME"
+        rmdir -- "$current"
+    }
+    current="$backup/current"
+    mkdir -m 700 -- "$current"
+    restoring=no
+    trap rollback_uninstall EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    move_settings "$HOME" "$current"
+    restoring=yes
+    move_settings "$backup" "$HOME"
+    trap - EXIT INT TERM
+    rm -f -- "$current/.zshrc" "$current/.zshrc.zwc"
+    rmdir -- "$current" "$backup"
     printf '導入前の状態へ戻しました。新しいシェルを起動してください。\n'
 fi

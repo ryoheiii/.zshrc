@@ -62,6 +62,11 @@ setup() {
     run -0 python3 "$PTY_RUN" zsh -i -c '
         (( $+functions[prompt_starship_precmd] )) || exit 1
         [[ $STARSHIP_CONFIG == "${1:A}/starship.toml" ]] || exit 1
+        # 出力を一時的にリダイレクトしても、起動済みのプロンプトを失わない。
+        left=$PROMPT right=$RPROMPT
+        zns >/dev/null || exit 1
+        zns || exit 1
+        [[ $PROMPT == "$left" && $RPROMPT == "$right" ]] || exit 1
         cd -- "$1" || exit 1
         [[ $(starship prompt --status 42) == *"[42]"* ]]
     ' zsh "$CONFIG_REPO"

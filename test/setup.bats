@@ -45,6 +45,54 @@ setup() {
     [ ! -w "$HOME/.zshrc.zwc" ]
 }
 
+@test "uninstall の途中で復元に失敗しても現行と退避済みの設定を保ち、再試行できる" {
+    printf '旧設定\n' > "$HOME/.zshrc"
+    printf '旧コンパイル結果\n' > "$HOME/.zshrc.zwc"
+    run -0 bash "$SETUP_SCRIPT" install
+    printf '現行コンパイル結果\n' > "$HOME/.zshrc.zwc"
+    cat > "$BATS_TEST_TMPDIR/mock-bin/mv" <<'SCRIPT'
+#!/usr/bin/env bash
+if [[ ${@: -2:1} == "$FAIL_SOURCE" ]]; then
+    if [[ $WHEN == after ]]; then /usr/bin/mv "$@" || exit 2; fi
+    exit 1
+fi
+exec /usr/bin/mv "$@"
+SCRIPT
+    chmod +x "$BATS_TEST_TMPDIR/mock-bin/mv"
+    for when in before after; do
+        for source in "$BACKUP/.zshrc" "$BACKUP/.zshrc.zwc" "$HOME/.zshrc" "$HOME/.zshrc.zwc"; do
+            run -1 env FAIL_SOURCE="$source" WHEN="$when" bash "$SETUP_SCRIPT" uninstall
+            [ "$(readlink "$HOME/.zshrc")" = "$SOURCE_FILE" ]
+            [ "$(cat "$HOME/.zshrc.zwc")" = '現行コンパイル結果' ]
+            [ "$(cat "$BACKUP/.zshrc")" = '旧設定' ]
+            [ "$(cat "$BACKUP/.zshrc.zwc")" = '旧コンパイル結果' ]
+            [ ! -e "$BACKUP/current" ]
+        done
+    done
+    run -0 bash "$SETUP_SCRIPT" uninstall
+    [ "$(cat "$HOME/.zshrc")" = '旧設定' ]
+    [ "$(cat "$HOME/.zshrc.zwc")" = '旧コンパイル結果' ]
+    [ ! -e "$BACKUP" ]
+}
+
+@test "uninstall は退避先を調べられない場合や別のファイルがある場合、復元前に停止する" {
+    printf '旧設定\n' > "$HOME/.zshrc"
+    run -0 bash "$SETUP_SCRIPT" install
+    # 権限のない退避先を、中身のない退避先と取り違えない。
+    if [ "$EUID" -ne 0 ]; then
+        chmod 000 "$BACKUP"
+        run bash "$SETUP_SCRIPT" uninstall
+        chmod 700 "$BACKUP"
+        [ "$status" -eq 1 ]
+        [ "$(readlink "$HOME/.zshrc")" = "$SOURCE_FILE" ]
+    fi
+    touch "$BACKUP/.extra"
+    run -1 bash "$SETUP_SCRIPT" uninstall
+    [ -f "$BACKUP/.extra" ]
+    [ "$(readlink "$HOME/.zshrc")" = "$SOURCE_FILE" ]
+    [ "$(cat "$BACKUP/.zshrc")" = '旧設定' ]
+}
+
 @test "ローカル設定をテンプレートから作成し、再導入・更新・削除でも編集内容を保持する" {
     run -0 bash "$SETUP_SCRIPT" install
     for name in _zshrc.env.local _zshrc.local; do
@@ -128,6 +176,16 @@ setup() {
     [ -d "$BACKUP" ]
 }
 
+@test "uninstall はリンク先の末尾に改行がある別の設定も保護する" {
+    run -0 bash "$SETUP_SCRIPT" install
+    local other="$SOURCE_FILE"$'\n'
+    printf '別の設定\n' > "$other"
+    ln -sfn "$other" "$HOME/.zshrc"
+    run -1 bash "$SETUP_SCRIPT" uninstall
+    [ "$HOME/.zshrc" -ef "$other" ]
+    [ -d "$BACKUP" ]
+}
+
 @test "設定またはコンパイル結果がディレクトリなら拒否する" {
     for name in .zshrc .zshrc.zwc; do
         mkdir "$HOME/$name"
@@ -201,6 +259,34 @@ setup() {
     [ ! -e "$BACKUP" ]
     run -0 bash "$SETUP_SCRIPT" install
     [ "$(cat "$BACKUP/.zshrc")" = '元の設定' ]
+}
+
+@test "CDPATH が設定されていても相対パスで指定したスクリプトの配置先を使う" {
+    cd "$BATS_TEST_TMPDIR"
+    run -0 env CDPATH=. bash "config repo/setup.sh" install
+    [ "$(readlink "$HOME/.zshrc")" = "$SOURCE_FILE" ]
+}
+
+@test "配置先の末尾に改行があっても同名の別ディレクトリを使わない" {
+    local other="$CONFIG_REPO"$'\n'
+    cp -R -- "$CONFIG_REPO" "$other"
+    run -0 bash "$other/setup.sh" install
+    [ "$HOME/.zshrc" -ef "$other/_zshrc" ]
+    [ ! -e "$CONFIG_REPO/_zshrc.local" ]
+    run -0 bash "$other/setup.sh" uninstall
+}
+
+@test "update は依存先の別ブランチや detached HEAD を変更しない" {
+    run -0 bash "$SETUP_SCRIPT" install
+    local repo="$HOME/.oh-my-zsh" before
+    before=$(git -C "$repo" rev-parse HEAD)
+    git -C "$BATS_TEST_TMPDIR/upstream/ohmyzsh/ohmyzsh.git" commit -qm 更新 --allow-empty
+    git -C "$repo" switch -qc personal
+    run -1 bash "$SETUP_SCRIPT" update
+    [ "$(git -C "$repo" rev-parse HEAD)" = "$before" ]
+    git -C "$repo" switch -q --detach
+    run -1 bash "$SETUP_SCRIPT" update
+    [ "$(git -C "$repo" rev-parse HEAD)" = "$before" ]
 }
 
 @test "update は公式配布元の変更を取り込み、設定の退避には触らない" {

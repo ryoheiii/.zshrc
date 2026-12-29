@@ -323,6 +323,20 @@ ZSH
 }
 
 
+@test "nounset を有効にして再読み込みしても WSL 設定と補完は未設定の変数を扱える" {
+    run -0 --separate-stderr zsh -di -c '
+        unset WSL_DISTRO_NAME XAUTHORITY LS_COLORS
+        setopt nounset
+        zns || exit 1
+        WSL_DISTRO_NAME=probe
+        zns || exit 1
+        zstyle -a ":completion:*" list-colors reply || exit 1
+        [[ -o nounset && ${#reply} == 1 && -z $reply[1] ]]
+    '
+    [ -z "$output" ]
+    [ -z "$stderr" ]
+}
+
 @test "typeset -gU path PATH は最初の PATH の変更と非対話ガードより前にある" {
     typeset_line=$(grep -n '^typeset -gU path PATH$' "$ZSHRC" | cut -d: -f1)
     first_path_line=$(grep -n 'PATH=' "$ZSHRC" | head -n 1 | cut -d: -f1)
@@ -479,7 +493,8 @@ if [ -f "$HOME/fnm-fail" ]; then
     printf 'fnm env の失敗\n' >&2
     exit 1
 fi
-multishell=$(mktemp -d "$HOME/multishell.XXXXXX")
+mkdir -p "$HOME/fnm_multishells"
+multishell=$(mktemp -d "$HOME/fnm_multishells/session.XXXXXX")
 mkdir "$multishell/bin"
 printf '#!/bin/sh\nprintf "default\\n"\n' > "$multishell/bin/node"
 chmod +x "$multishell/bin/node"
@@ -507,6 +522,7 @@ SCRIPT
         (( ! $+parameters[init] )) || exit 1
         zsh -d -f -c '\''
             source "$ZDOTDIR/.zshrc" || exit 1
+            (( ! ${path[(Ie)$parent_multishell/bin]} )) || exit 1
             [[ $FNM_MULTISHELL_PATH != "$parent_multishell" && $(node) == default ]]
         '\'' || exit 1
         [[ $(node) == selected ]]

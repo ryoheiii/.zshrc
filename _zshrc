@@ -45,10 +45,14 @@ fi
 # fnm を初期化し、選択した Node.js を PATH の先頭に置く。
 if __zshrc_has fnm; then
     () {
-        local init
+        local init previous=${FNM_MULTISHELL_PATH:-}
         # シェルごとに一度だけ初期化する。失敗した場合は次の読み込みで再試行する。
         if [[ ${__zshrc_fnm_pid:-} != $$ ]]; then
             if init=$(fnm env --shell zsh) && eval "$init"; then
+                # 子シェルで親の Node.js を拾わないよう、初期化に成功してから旧 PATH を除く。
+                if [[ $previous == */fnm_multishells/* && -n ${FNM_MULTISHELL_PATH:-} && $previous != "$FNM_MULTISHELL_PATH" ]]; then
+                    path=("${(@)path:#"$previous/bin"}")
+                fi
                 typeset -g __zshrc_fnm_pid=$$
             fi
         elif [[ -n ${FNM_MULTISHELL_PATH:-} ]]; then
@@ -168,13 +172,13 @@ unsetopt beep correct correct_all
 ##################
 # 行編集できる端末では Starship で現在地・Git の状態・終了コードを表示する。
 () {
+    # リダイレクト中の再読み込みでも、初期化済みのプロンプトとフックを保つ。
+    if (( $+functions[prompt_starship_precmd] )); then
+        return 0
+    fi
     if [[ $TERM != dumb && -o zle && -t 0 && -t 1 ]] && __zshrc_has starship; then
         # 未指定なら、この設定ファイルと同じ場所の starship.toml を使う。
         export STARSHIP_CONFIG="${STARSHIP_CONFIG:-${${(%):-%x}:A:h}/starship.toml}"
-        # 再読み込みではフックやキー操作を初期化し直さない。
-        if (( $+functions[prompt_starship_precmd] )); then
-            return 0
-        fi
         # init が失敗した場合は途中までの出力を実行しない。
         local init
         if init=$(starship init zsh) && [[ -n $init ]] && eval "$init"; then
@@ -294,7 +298,7 @@ zstyle ':completion:*' group-name ''
 
 # 候補の色は ls と同じ LS_COLORS に揃え、後の節やローカル設定で変えた値も補完のたびに反映する。
 # LS_COLORS が無い環境では空文字 1 つを返し、zsh 組み込みの ls 既定色を使う。
-zstyle -e ':completion:*' list-colors 'reply=("${(@s.:.)LS_COLORS}")'
+zstyle -e ':completion:*' list-colors 'reply=("${(@s.:.)LS_COLORS-}")'
 zstyle ':completion:*:descriptions' format '[%d]'
 
 # fzf-tab があれば検索画面で選び、なければ矢印キーで標準メニューを操作する。
@@ -320,14 +324,14 @@ fi
 ##############
 ### WSL
 # WSL で X 認証ファイルが存在する場合、未指定の XAUTHORITY を補う。
-if [[ -n $WSL_DISTRO_NAME || ( -r /proc/sys/kernel/osrelease && "$(</proc/sys/kernel/osrelease)" == *[Mm]icrosoft* ) ]]; then
-    if [[ -z $XAUTHORITY ]] && [ -f "$HOME/.Xauthority" ]; then
+if [[ -n ${WSL_DISTRO_NAME:-} || ( -r /proc/sys/kernel/osrelease && "$(</proc/sys/kernel/osrelease)" == *[Mm]icrosoft* ) ]]; then
+    if [[ -z ${XAUTHORITY:-} ]] && [ -f "$HOME/.Xauthority" ]; then
         export XAUTHORITY="$HOME/.Xauthority"
     fi
     # /mnt 配下は他ユーザー書き込み可（ow）の扱いになり、ls と補完候補のディレクトリ名に緑の背景が付くため、
     # 通常のディレクトリ（di）と同じ配色にする。同じキーが重複すると ls と補完で採用順が異なるので、
     # 既存の ow= を除いてから付け、再読み込みしても増やさない。
-    if [[ -n $LS_COLORS ]]; then
+    if [[ -n ${LS_COLORS:-} ]]; then
         () {
             local -a colors=(${(s.:.)LS_COLORS})
             local -a dir_entries=(${(M)colors:#di=*})

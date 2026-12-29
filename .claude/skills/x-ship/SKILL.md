@@ -1,58 +1,32 @@
 ---
 name: x-ship
-description: タスクブランチを検証・最終レビュー後に main へ fast-forward マージし、push・後片付けまで行う。ship またはマージ完了までの依頼で使う。
+description: マージまでの依頼で、検証・最終レビュー後に PR または fast-forward で main へ反映し、後片付けする。
 allowed-tools: Bash, Read, Grep, Glob, Edit, Write, Skill, ExitWorktree
 disable-model-invocation: true
 ---
 
 ## 前提とルール
 
-- [AGENTS.md](../../../AGENTS.md) の「Git 運用」「検証と完了条件」に従う。
-  タスク worktree で実行し、メインチェックアウトの変更は保持する。
-- `$ARGUMENTS` は変更概要の補足。`--no-push` なら Step 6 で `SHIP_PUSH=no` を指定する。
-  ローカルマージと後片付けまで行い、後日の push はメインから `git push origin main` で行う。
-- Claude Code の EnterWorktree では `git -C` と `$(git …)` が制限される。
-  Step 4 の後、final レビュー開始前に ExitWorktree（`keep`）で戻る。
-  以後は承認記録の失効・作成を含め、各ブロックを `cd <TASK_WORKTREE> &&` 付きで実行する。
-  Codex はタスク worktree で続行する。
+- [AGENTS.md](../../../AGENTS.md) の「Git 運用」「検証と完了条件」に従い、タスク worktree で実行する。
+  PR 指定時は GitHub でマージし、それ以外はローカルで fast-forward する。
+  `--no-push` はローカルマージと後片付けまでに限り、リモートへの変更は行わない。
+- Claude Code の EnterWorktree では `git -C` と `$(git …)` が制限される。final の前に
+  ExitWorktree（`keep`）で戻り、以後は対象の worktree に移動して各 Bash ブロックを実行する。
 
-## 手順
+## 1. コミットと検証
 
-### 1. 開始判定
+- `git branch --show-current` が空または main なら停止する。
+- 再開時は先に `git rev-parse --absolute-git-dir` 配下の `ship-state` と対象 PR の状態を確認する。
+  ローカルマージ済みなら clean かつ main が記録と一致する場合だけ push から再開する。
+  PR は同一ブランチのものを再利用し、マージ済みなら反映と後片付けを確認する。
+- `git status --porcelain --ignored` で生成物を確認し、今回の変更だけをコミットする。
+  `git log --oneline main..HEAD` で範囲を確認する。対象がなければ終了する。
+- [検証と完了条件](../../../AGENTS.md#検証と完了条件) に従い、失敗したら修正・コミットして再検証する。
 
-worktree 内で実行できる単純なコマンドだけを使う。
+## 2. 最終レビュー
 
-```bash
-git branch --show-current
-git status --porcelain
-git rev-list main..HEAD --oneline
-git rev-parse --absolute-git-dir
-```
-
-- ブランチが main または空なら停止する（タスク worktree のブランチで実行する）。
-- 最後に表示した Git 管理ディレクトリに `ship-state` があれば（`ls` で確認）、前回の Step 6 で
-  マージ済み（push 失敗後の再実行など）。clean で、その `MERGE_SHA` が `git rev-parse main` と
-  一致することを確認して Step 7 から再開する。一致しなければ停止して報告する。
-- dirty（未コミット変更あり）→ Step 2 へ。
-- clean かつ main から ahead のコミットあり → Step 2 をスキップして Step 4 へ（resume）。
-- clean かつ ahead なし → 「ship 対象がありません」と報告して停止する。
-
-### 2. 論理単位コミット
-
-`git status --porcelain --ignored` で生成物を確認し、今回の変更だけを論理単位でコミットする。
-
-### 3. 履歴確認
-
-`git log --oneline main..HEAD` で意図したコミットだけが含まれることを確認する。
-
-### 4. 検証
-
-[検証と完了条件](../../../AGENTS.md#検証と完了条件) に従い、変更範囲に対応する検査を実行する。
-失敗したら修正・コミット・再検証し、合格してから次へ進む。
-
-### 5. 最終レビューゲート（fail-closed）
-
-clean tree で、Codex final レビューの承認記録が現在の HEAD と一致することを確認する:
+次の照合に失敗したら [x-codex-review-impl](../x-codex-review-impl/SKILL.md) の `final` を実施して再照合する。
+承認済みの HEAD だけを反映する。ベースが進んでいたら取り込み、検証と final をやり直す。
 
 ```bash
 set -eu
@@ -64,25 +38,42 @@ test -z "$CURRENT_STATUS"
 BRANCH_SAFE="$(printf '%s' "$CURRENT_BRANCH" | tr '/' '-')"
 RECORD="$(git rev-parse --path-format=absolute --git-path "review-state/final-approval-${BRANCH_SAFE}")"
 if [ -f "$RECORD" ] && [ "$(cat "$RECORD")" = "$CURRENT_HEAD" ]; then
-  echo "final review gate: APPROVED"
+  echo "final review gate: APPROVED $CURRENT_HEAD"
 else
   echo "final review gate: MISSING_OR_STALE"
   exit 1
 fi
 ```
 
-- `MISSING_OR_STALE` の場合は `/x-codex-review-impl final` を実行して APPROVED を得てから
-  このステップを再実行する。**APPROVED なしでマージへ進まない**。
-- 承認記録は final レビューの開始時に失効させ、APPROVED 後にだけ作り直される
-  （[最終承認の契約](../x-codex-review-impl/references/final-approval.md)）。
-- ドキュメントのみの軽微な変更でゲートを省略したい場合は、ユーザーの明示同意を得て
-  省略した旨を最終報告に残す。
+## 3. PR 指定時
 
-### 6. main へ fast-forward マージ
+1. 直前に上の照合を行い、確認した SHA をタスクブランチへ push する。PR は `main` 宛てに作成し、
+   変更点と検証結果を記載する。ローカルのマージと main への直接 push は省く。
+2. PR の head が承認済み SHA、base が検証した `origin/main` と一致し、必要なチェック・レビューを通ったことを確認する。
+   GitHub のマージ操作に承認済み head SHA を指定し、履歴を保つマージコミット方式を使う。
+3. マージ後、`PR_HEAD` に承認済み SHA、`PR_MERGE` に GitHub が返したマージコミットの SHA を渡す。
+   メインチェックアウトが別ブランチや detached HEAD の場合は切り替えずに停止する。
 
-タスク worktree から実行する。メインチェックアウトへの操作は `git -C` で行い、
-次の独立シェルへ渡す状態はタスク専用の Git 管理ディレクトリへ保存する。
-`--no-push` を指定された場合は `SHIP_PUSH=no` を渡す（既定は `yes`）:
+```bash
+set -eu
+MAIN_ROOT="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+git fetch origin main
+git merge-base --is-ancestor "$PR_HEAD" "$PR_MERGE"
+test "$(git rev-parse origin/main)" = "$PR_MERGE"
+DIRTY_BEFORE="$(git -C "$MAIN_ROOT" status --porcelain)"
+test "$(git -C "$MAIN_ROOT" branch --show-current)" = main
+git -C "$MAIN_ROOT" merge --ff-only "$PR_MERGE"
+test "$(git -C "$MAIN_ROOT" rev-parse main)" = "$PR_MERGE"
+DIRTY_AFTER="$(git -C "$MAIN_ROOT" status --porcelain)"
+test "$DIRTY_AFTER" = "$DIRTY_BEFORE"
+```
+
+今回作成したリモートブランチが残っていれば、先端が承認済み SHA のままか確認して削除する。
+「5. 後片付け」に進む。PR 経由では `ship-state` を使わない。
+
+## 4. ローカルマージ時
+
+`--no-push` の場合だけ `SHIP_PUSH=no` を指定する。メインの作業中のファイルと重なる場合は停止する。
 
 ```bash
 set -eu
@@ -131,20 +122,13 @@ mv -f "$SHIP_STATE.tmp" "$SHIP_STATE"
 echo "merged: $MERGE_SHA"
 ```
 
-- 更新後の main がタスクブランチに含まれていなければマージを中止する。
-  main をタスクブランチへ取り込み、検証と final レビューをやり直してから再開する。
-  rebase は明示指示がない限り行わない。
-- main がタスクブランチの祖先なので fast-forward は常に成立し、内容の衝突は起きない。
-  未コミット変更との重なりで止まった場合は、そのファイルの扱いをユーザーに確認する
-  （stash・破棄をしない）。
-
-### 7. push（`--no-push` 指定時はスキップ）
+### push
 
 ```bash
 set -eu
 SHIP_STATE="$(git rev-parse --absolute-git-dir)/ship-state"
 test -r "$SHIP_STATE"
-# Step 6 が %q で保存した、このタスク専用の状態だけを読み込む。
+# マージ時に %q で保存した、このタスク専用の状態だけを読み込む。
 source "$SHIP_STATE"
 test "$(git branch --show-current)" = "$TASK_BRANCH"
 test "$(git rev-parse --show-toplevel)" = "$TASK_WORKTREE"
@@ -154,18 +138,24 @@ git -C "$MAIN_ROOT" push origin "$MERGE_SHA:refs/heads/main"
 test "$(git -C "$MAIN_ROOT" rev-parse origin/main)" = "$MERGE_SHA"
 ```
 
-push が拒否された場合は原因を報告し、force push や履歴改変で解決しない。
+## 5. 後片付け
 
-### 8. 後片付け
-
-マージ済みのタスク worktree とブランチを同じ作業の中で削除する。
-状態は worktree 削除前に読み込む。
+PR 経由では下のブロックに `PR_HEAD`（承認済み SHA）、`TASK_BRANCH`・`TASK_WORKTREE`（レビューしたブランチと絶対パス）、
+`MAIN_ROOT`（メインチェックアウトの絶対パス）を渡す。ローカルマージ時は `PR_HEAD` を指定しない。
 
 ```bash
 set -eu
-SHIP_STATE="$(git rev-parse --absolute-git-dir)/ship-state"
-test -r "$SHIP_STATE"
-source "$SHIP_STATE"
+if [ -n "${PR_HEAD:-}" ]; then
+  MERGE_SHA="$PR_HEAD"
+  test "$MAIN_ROOT" = "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+  test "$TASK_WORKTREE" != "$MAIN_ROOT"
+  git merge-base --is-ancestor "$PR_HEAD" origin/main
+else
+  SHIP_STATE="$(git rev-parse --absolute-git-dir)/ship-state"
+  test -r "$SHIP_STATE"
+  source "$SHIP_STATE"
+fi
+case "$TASK_BRANCH" in main|'') exit 2;; esac
 test "$(git branch --show-current)" = "$TASK_BRANCH"
 test "$(git rev-parse --show-toplevel)" = "$TASK_WORKTREE"
 test "$(git rev-parse HEAD)" = "$MERGE_SHA"
@@ -185,15 +175,5 @@ fi
 git branch -d "$TASK_BRANCH"
 ```
 
-- 自分の一時物だけを片付けて再確認する。ユーザーのファイルが残る場合は保持して報告する。
-  強制削除や他の worktree の整理は行わない。
-- 承認記録と ship 状態は worktree と一緒に消える。今回のレビュー用一時ディレクトリも片付ける。
-
-### 9. 報告
-
-- マージ後の main の SHA と取り込んだコミット
-- 実行した検証コマンドと結果
-- 最終レビューゲートの結果（省略時はその旨と理由）
-- push の結果（スキップ時はその旨）
-- 削除したブランチ・worktree
-- 残作業・未検証事項
+自分の一時物とレビュー用一時ディレクトリだけを片付ける。ユーザーのファイルが残る場合は保持して報告する。
+最後にマージ先の SHA、PR（作成時）、取り込んだ変更、検証・承認・push の結果、削除対象と残件を伝える。
