@@ -57,18 +57,34 @@ setup() {
     [ -z "$output" ]
 }
 
-@test "TTY で Starship はリンク先の設定を使い、zoxide は空白付きのディレクトリへ移動できる" {
+@test "TTY で Starship はリンク先の設定を使い、失敗したコマンドの終了コードを表示する" {
+    command -v starship >/dev/null || skip 'Starship が未導入'
     run -0 python3 "$PTY_RUN" zsh -i -c '
-        if __zshrc_has starship; then
-            (( $+functions[prompt_starship_precmd] )) || exit 1
-            [[ $STARSHIP_CONFIG == "$1/starship.toml" ]] || exit 1
-            [[ $(starship prompt --status 42) == *"[42]"* ]] || exit 1
-        fi
-        if __zshrc_has zoxide && [ -f "$ZSH/plugins/zoxide/zoxide.plugin.zsh" ]; then
-            (( $+functions[z] && $+functions[zi] )) || exit 1
-            z "$1" || exit 1
-            [[ $PWD == "$1" ]] || exit 1
-        fi
+        (( $+functions[prompt_starship_precmd] )) || exit 1
+        [[ $STARSHIP_CONFIG == "${1:A}/starship.toml" ]] || exit 1
+        cd -- "$1" || exit 1
+        [[ $(starship prompt --status 42) == *"[42]"* ]]
+    ' zsh "$CONFIG_REPO"
+    [ -z "$output" ]
+}
+
+@test "Starship 初期化失敗時は途中までの出力を実行せず標準プロンプトで起動する" {
+    mkdir -p "$HOME/.local/bin"
+    printf '#!/bin/sh\necho "export PARTIAL_INIT=1"\nexit 1\n' > "$HOME/.local/bin/starship"
+    chmod +x "$HOME/.local/bin/starship"
+    run -0 python3 "$PTY_RUN" zsh -i -c '
+        [[ -z $PARTIAL_INIT && $PROMPT == "%F{blue}%~%f "* && -z $RPROMPT ]] || exit 1
+        alias zns >/dev/null
+    '
+    [ -z "$output" ]
+}
+
+@test "TTY で zoxide の z と zi が使え、空白付きのディレクトリへ移動できる" {
+    command -v zoxide >/dev/null || skip 'zoxide が未導入'
+    run -0 python3 "$PTY_RUN" zsh -i -c '
+        (( $+functions[z] && $+functions[zi] )) || exit 1
+        z "$1" || exit 1
+        [[ $PWD == "$1" ]]
     ' zsh "$CONFIG_REPO"
     [ -z "$output" ]
 }

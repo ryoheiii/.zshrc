@@ -51,7 +51,7 @@ if __zshrc_has fnm; then
             if init=$(fnm env --shell zsh) && eval "$init"; then
                 typeset -g __zshrc_fnm_pid=$$
             fi
-        elif [[ -n $FNM_MULTISHELL_PATH ]]; then
+        elif [[ -n ${FNM_MULTISHELL_PATH:-} ]]; then
             # 再読み込みでは選択中のバージョンを保ち、その PATH を先頭へ戻す。
             export PATH="$FNM_MULTISHELL_PATH/bin:$PATH"
         fi
@@ -59,13 +59,13 @@ if __zshrc_has fnm; then
 fi
 
 # エディターが未指定なら Emacs を使い、必要に応じてデーモンも起動する。
-if [[ -z $EDITOR ]] && __zshrc_has emacsclient; then
+if [[ -z ${EDITOR:-} ]] && __zshrc_has emacsclient; then
     export EDITOR="emacsclient -nw -a ''"
 fi
 
 # fzf の画面（Ctrl+R、Tab 補完、zi など）の表示が未指定なら、端末設定で幅が変わる罫線や記号を使わず ASCII にする。
 # 表示用のオプションだけを置く（--height や --bind は Tab 補完の動作を変えるため）。
-if [[ -z $FZF_DEFAULT_OPTS ]] && __zshrc_has fzf; then
+if [[ -z ${FZF_DEFAULT_OPTS:-} ]] && __zshrc_has fzf; then
     export FZF_DEFAULT_OPTS='--no-unicode'
 fi
 
@@ -167,14 +167,20 @@ unsetopt beep correct correct_all
 ### プロンプト ###
 ##################
 # 行編集できる端末では Starship で現在地・Git の状態・終了コードを表示する。
-if [[ $TERM != dumb && -o zle && -t 0 && -t 1 ]] && __zshrc_has starship; then
-    # 未指定なら、この設定ファイルと同じ場所の starship.toml を使う。
-    export STARSHIP_CONFIG="${STARSHIP_CONFIG:-${${(%):-%x}:A:h}/starship.toml}"
-    # 再読み込みではフックやキー操作を初期化し直さない。
-    if (( ! $+functions[prompt_starship_precmd] )); then
-        eval "$(starship init zsh)"
+() {
+    if [[ $TERM != dumb && -o zle && -t 0 && -t 1 ]] && __zshrc_has starship; then
+        # 未指定なら、この設定ファイルと同じ場所の starship.toml を使う。
+        export STARSHIP_CONFIG="${STARSHIP_CONFIG:-${${(%):-%x}:A:h}/starship.toml}"
+        # 再読み込みではフックやキー操作を初期化し直さない。
+        if (( $+functions[prompt_starship_precmd] )); then
+            return 0
+        fi
+        # init が失敗した場合は途中までの出力を実行しない。
+        local init
+        if init=$(starship init zsh) && [[ -n $init ]] && eval "$init"; then
+            return 0
+        fi
     fi
-else
     # Starship を使わない環境では、現在地と終了状態の色を標準プロンプトで表示する。
     PROMPT='%F{blue}%~%f %(?.%F{green}.%F{red})%#%f '
     RPROMPT=''
@@ -182,7 +188,7 @@ else
     if [[ $TERM == dumb ]]; then
         PROMPT='%n@%m:%~ %# '
     fi
-fi
+}
 
 
 ##################
@@ -328,7 +334,11 @@ if [[ -n $WSL_DISTRO_NAME || ( -r /proc/sys/kernel/osrelease && "$(</proc/sys/ke
             # di の指定があればその値（空の無装飾指定を含む）を使い、無ければ dircolors 既定のディレクトリ色にする。
             local ow_color='01;34'
             if (( $#dir_entries )); then
-                ow_color=${dir_entries[1]#di=}
+                ow_color=${dir_entries[-1]#di=}
+                # 重複した di は GNU ls と同じく最後の指定に揃える。
+                if (( $#dir_entries > 1 )); then
+                    colors=(${colors:#di=*} "$dir_entries[-1]")
+                fi
             fi
             colors=(${colors:#ow=*} "ow=$ow_color")
             export LS_COLORS=${(j.:.)colors}

@@ -51,6 +51,16 @@ setup() {
     [ -z "$stderr" ]
 }
 
+@test "非対話で nounset が有効でも未指定の環境変数を参照でき、呼び出し元の設定を保つ" {
+    run -0 --separate-stderr env -u EDITOR -u FZF_DEFAULT_OPTS PATH=/usr/bin:/bin zsh -dfu -c '
+        source "$ZDOTDIR/.zshrc" || exit 1
+        source "$ZDOTDIR/.zshrc" || exit 1
+        [[ -o nounset && ! -o interactive ]] && (( ! $+functions[up] ))
+    '
+    [ -z "$output" ]
+    [ -z "$stderr" ]
+}
+
 @test "ローカル設定は Git 除外され、テンプレートは除外されない" {
     local repo="$BATS_TEST_DIRNAME/.."
     run -0 git -C "$repo" check-ignore -- _zshrc.env.local _zshrc.local
@@ -280,6 +290,12 @@ ZSH
         LS_COLORS="di=:ow=34;42"
         source "$ZDOTDIR/.zshrc" || exit 1
         [[ $LS_COLORS == "di=:ow=" ]] || { print -r -- "di が空のとき: $LS_COLORS"; exit 1; }
+        # GNU ls は最後の di を使う。補完でも同じ色になるよう重複を除く。
+        LS_COLORS="di=01;35:ex=32:ow=34;42:di=31"
+        source "$ZDOTDIR/.zshrc" || exit 1
+        [[ $LS_COLORS == "ex=32:di=31:ow=31" ]] || exit 1
+        zstyle -a ":completion:*" list-colors reply
+        [[ "${(j.:.)reply}" == "$LS_COLORS" ]]
     '
     [ -z "$output" ]
     [ -z "$stderr" ]
