@@ -82,6 +82,14 @@ offline_home() {
     [ "$(cat "$ARCHIVE")" = '旧アーカイブ' ]
 }
 
+@test "git status に失敗した checkout は梱包しない" {
+    printf '旧アーカイブ\n' > "$ARCHIVE"
+    fail_git_status
+    run -1 pack
+    [[ $output == *'作業状態を確認できません'* ]]
+    [ "$(cat "$ARCHIVE")" = '旧アーカイブ' ]
+}
+
 @test "破損・パストラバーサル・外部リンクのアーカイブを既存環境へ反映しない" {
     for kind in corrupt traversal symlink; do
         python3 - "$ARCHIVE" "$kind" <<'PYTHON'
@@ -139,6 +147,27 @@ SCRIPT
     [ -x "$HOME/.fzf/bin/fzf" ]
     [ -x "$HOME/.local/bin/starship" ]
     [ -L "$HOME/.zshrc" ]
+    run -1 compgen -G "$HOME/.zsh-package-stage.*"
+    run -1 compgen -G "$HOME/.zsh-package-backup.*"
+}
+
+@test "復元できない旧ツールは配置先の記録とともに残す" {
+    run -0 pack
+    cat > "$BATS_TEST_TMPDIR/mock-bin/mv" <<'SCRIPT'
+#!/usr/bin/env bash
+case "$3" in
+    */zsh-package/bin/starship|*/.zsh-package-backup.*/0) exit 1 ;;
+esac
+exec /usr/bin/mv "$@"
+SCRIPT
+    chmod +x "$BATS_TEST_TMPDIR/mock-bin/mv"
+    printf '旧ツールの印\n' > "$HOME/.oh-my-zsh/marker"
+    run -1 bash "$SETUP_SCRIPT" --extract-package "$ARCHIVE"
+    [[ $output == *'復元失敗'* ]]
+    local saved=("$HOME"/.zsh-package-backup.*)
+    [ "$(cat "${saved[0]}/0/marker")" = '旧ツールの印' ]
+    grep -Fx "0 -> $HOME/.oh-my-zsh" "${saved[0]}/restore-map.txt"
+    run -1 compgen -G "$HOME/.zsh-package-stage.*"
 }
 
 @test "設定リンク作成の失敗は設定とツールの両方を復元する" {

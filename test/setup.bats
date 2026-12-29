@@ -14,6 +14,7 @@ setup() {
 }
 
 @test "新規導入と uninstall で元の空の状態へ戻る" {
+    unset ZDOTDIR
     run -0 bash "$SETUP_SCRIPT" install
     [ -f "$HOME/.oh-my-zsh/oh-my-zsh.sh" ]
     [ -x "$HOME/.fzf/bin/fzf" ]
@@ -22,6 +23,9 @@ setup() {
     [ -x "$HOME/.local/bin/zoxide" ]
     [ "$(readlink "$HOME/.zshrc")" = "$SOURCE_FILE" ]
     [ -d "$BACKUP" ]
+    # ログイン元の環境を引き継がず、作成したリンクから実際に zsh を起動する。
+    run -0 env -i HOME="$HOME" PATH=/usr/bin:/bin TERM=dumb zsh -ic 'alias zns >/dev/null'
+    [ -z "$output" ]
     run -0 bash "$SETUP_SCRIPT" uninstall
     [ ! -L "$HOME/.zshrc" ]
     [ ! -e "$HOME/.zshrc" ]
@@ -144,10 +148,11 @@ setup() {
 }
 
 @test "別の ZDOTDIR がある環境では変更しない" {
-    export ZDOTDIR="$HOME/別の設定場所"
-    run -1 bash "$SETUP_SCRIPT" install
-    [ ! -e "$HOME/.zshrc" ]
-    [ ! -e "$BACKUP" ]
+    for location in "$HOME/別の設定場所" ''; do
+        run -1 env ZDOTDIR="$location" bash "$SETUP_SCRIPT" install
+        [ ! -e "$HOME/.zshrc" ]
+        [ ! -e "$BACKUP" ]
+    done
 }
 
 @test "最初の退避が失敗しても手動導入済みのリンクを削除しない" {
@@ -258,6 +263,14 @@ setup() {
     [ "$(wc -l < "$TOOLS_DOWNLOAD_LOG")" -eq 2 ]
 }
 
+@test "update は git status の失敗を変更なしと見なさない" {
+    run -0 bash "$SETUP_SCRIPT" install
+    fail_git_status
+    run -1 bash "$SETUP_SCRIPT" update
+    [[ $output == *'作業状態を確認できません'* ]]
+    [ "$(wc -l < "$TOOLS_DOWNLOAD_LOG")" -eq 2 ]
+}
+
 @test "既存の導入先が別のリポジトリなら上書きしない" {
     run -0 bash "$SETUP_SCRIPT" install
     git -C "$HOME/.oh-my-zsh" remote set-url origin https://example.invalid/unrelated.git
@@ -273,6 +286,30 @@ setup() {
     run -1 bash "$SETUP_SCRIPT" update
     [ -L "$HOME/.local/bin/starship" ]
     [ "$("$HOME/保持するツール")" = 'starship test-version' ]
+}
+
+@test "install はツールと同名のディレクトリや実行不可のファイルを保持して停止する" {
+    local target="$HOME/.local/bin/starship"
+    mkdir -p "$target"
+    run -1 bash "$SETUP_SCRIPT" install
+    [ -d "$target" ]
+    [ ! -L "$HOME/.zshrc" ]
+    rmdir "$target"
+    printf '保持するファイル\n' > "$target"
+    run -1 bash "$SETUP_SCRIPT" install
+    [ "$(cat "$target")" = '保持するファイル' ]
+    [ ! -L "$HOME/.zshrc" ]
+}
+
+@test "install は実行可能なツールへのリンクを再利用する" {
+    mkdir -p "$HOME/.local/bin"
+    printf '#!/bin/sh\necho installed\n' > "$HOME/既存のツール"
+    chmod +x "$HOME/既存のツール"
+    ln -s "$HOME/既存のツール" "$HOME/.local/bin/starship"
+    run -0 bash "$SETUP_SCRIPT" install
+    [ -L "$HOME/.local/bin/starship" ]
+    [ "$("$HOME/.local/bin/starship")" = installed ]
+    [ "$(wc -l < "$TOOLS_DOWNLOAD_LOG")" -eq 1 ]
 }
 
 @test "fzf-tab の独自配置先も導入し、未コミット変更と異なる配布元を保護する" {

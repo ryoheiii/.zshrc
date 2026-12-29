@@ -31,7 +31,8 @@ esac
 
 # ZDOTDIR に別の設定がある環境では、使われないリンクを作らない。
 [[ -n ${HOME:-} && $HOME == /* && -d $HOME ]] || fail 'HOME が有効な絶対パスではありません。'
-[[ ${ZDOTDIR:-$HOME} == "$HOME" ]] || fail 'ZDOTDIR を解除するか HOME と同じ値にしてください。'
+# zsh は ZDOTDIR が空文字の場合も HOME の設定を読まない。
+[[ ${ZDOTDIR-$HOME} == "$HOME" ]] || fail 'ZDOTDIR を解除するか HOME と同じ値にしてください。'
 repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 package_archive=${2:-$repo_dir/package.tar.gz}
 source_file="$repo_dir/_zshrc"
@@ -59,6 +60,14 @@ prepare_local_configuration() {
     done
 }
 
+# git status の失敗と、成功時の空出力（変更なし）を区別する。
+require_clean_repo() {
+    local directory=$1 changes
+    shift
+    changes=$(git -C "$directory" status --porcelain "$@") || fail "$directory の作業状態を確認できません。"
+    [[ -z $changes ]] || fail "$directory に未コミット変更があります。"
+}
+
 # 公式リポジトリを導入する。更新はローカル変更を保持し、fast-forward に限定する。
 sync_repo() {
     local directory=$1 url=$2
@@ -66,7 +75,7 @@ sync_repo() {
         [[ ! -L $directory && -d $directory/.git ]] || fail "$directory は通常の Git checkout ではありません。"
         [[ $(git -C "$directory" config --get remote.origin.url) == "$url" ]] || fail "$directory の origin が公式 URL と異なります。"
         if [[ $action == update ]]; then
-            [[ -z $(git -C "$directory" status --porcelain) ]] || fail "$directory に未コミット変更があります。"
+            require_clean_repo "$directory"
             git -C "$directory" pull --ff-only origin master
         fi
     else
@@ -91,15 +100,18 @@ install_tools() (
     sync_repo "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/fzf-tab" https://github.com/Aloxaf/fzf-tab.git
 
     mkdir -p "$HOME/.local/bin"
-    local staging version
+    local staging version target
     staging=$(mktemp -d "$HOME/.local/bin/.zsh-tools.XXXXXX")
     trap 'rm -rf -- "$staging"' EXIT
     for tool in starship zoxide; do
-        if [[ $action == install && -x $HOME/.local/bin/$tool ]]; then
+        target="$HOME/.local/bin/$tool"
+        # 再導入では実行可能なファイルだけを再利用し、それ以外も上書きしない。
+        if [[ $action == install ]] && exists "$target"; then
+            [[ -f $target && -x $target ]] || fail "$target が実行可能なファイルではありません。"
             continue
         fi
-        [[ ! -L $HOME/.local/bin/$tool && ! -d $HOME/.local/bin/$tool ]] ||
-            fail "$HOME/.local/bin/$tool がリンクまたはディレクトリのため上書きしません。"
+        [[ ! -L $target && ( ! -e $target || -f $target ) ]] ||
+            fail "$target がリンクまたは通常のファイル以外のため上書きしません。"
         if [[ $tool == starship ]]; then
             curl -fsSL https://starship.rs/install.sh -o "$staging/install.sh"
             if ! sh "$staging/install.sh" --yes --bin-dir "$staging" > "$staging/install.log" 2>&1; then
@@ -116,7 +128,7 @@ install_tools() (
         # 正常に実行できるバイナリだけを配置する。
         version=$("$staging/$tool" --version)
         printf '%s\n' "${version%%$'\n'*}"
-        mv -f -- "$staging/$tool" "$HOME/.local/bin/$tool"
+        mv -fT -- "$staging/$tool" "$target"
     done
 )
 
@@ -135,7 +147,7 @@ package_repo() {
     local source=$1 destination=$2 url=$3 official
     [[ -d $source/.git && ! -L $source ]] || fail "$source が通常の Git checkout ではありません。"
     [[ $(git -C "$source" config --get remote.origin.url) == "$url" ]] || fail "$source の origin が公式 URL と異なります。"
-    [[ -z $(git -C "$source" status --porcelain --untracked-files=no) ]] || fail "$source に未コミット変更があります。"
+    require_clean_repo "$source" --untracked-files=no
     # URL だけではローカルコミットを判別できないため、取得済みの公式 master と照合する。
     official=$(git -C "$source" rev-parse --verify refs/remotes/origin/master) ||
         fail "$source に公式 master の追跡 ref がありません。"
@@ -266,9 +278,9 @@ extract_package() (
     staging=$(mktemp -d "$HOME/.zsh-package-stage.XXXXXX")
     saved=''
     # EXIT トラップから呼ぶ復元処理。
-    # shellcheck disable=SC2317
+    # shellcheck disable=SC2317,SC2329
     cleanup_package() {
-        local result=$? i
+        local result=$? i restored=yes
         trap '' INT TERM
         if [[ $committed == no && -n $saved ]]; then
             for ((i=${#targets[@]}-1; i>=0; i--)); do
@@ -276,11 +288,16 @@ extract_package() (
                 if exists "$saved/$i"; then
                     if ! mv -T -- "$saved/$i" "${targets[i]}"; then
                         printf '復元失敗: 旧ファイルは %s/%s に保持しています。\n' "$saved" "$i" >&2
+                        restored=no
                         result=1
                     fi
                 fi
             done
-            rmdir -- "$saved" 2>/dev/null || true
+            # 全件を復元できたときだけ、不要になった配置先の記録も片付ける。
+            if [[ $restored == yes ]]; then
+                rm -f -- "$saved/restore-map.txt" || result=1
+                rmdir -- "$saved" || result=1
+            fi
         fi
         rm -rf -- "$staging"
         exit "$result"

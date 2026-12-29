@@ -73,3 +73,15 @@ SCRIPT
     chmod +x "$BATS_TEST_TMPDIR/mock-bin/curl"
     export PATH="$BATS_TEST_TMPDIR/mock-bin:$PATH"
 }
+
+# 変更一覧を取得できなかったときの空出力を再現する。
+fail_git_status() {
+    TEST_GIT=$(command -v git)
+    export TEST_GIT
+    cat > "$BATS_TEST_TMPDIR/mock-bin/git" <<'SCRIPT'
+#!/usr/bin/env bash
+if [[ $1 == -C && $3 == status ]]; then exit 128; fi
+exec "$TEST_GIT" "$@"
+SCRIPT
+    chmod +x "$BATS_TEST_TMPDIR/mock-bin/git"
+}

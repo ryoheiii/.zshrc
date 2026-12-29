@@ -13,18 +13,20 @@ bash setup.sh install
 |---|---|---|
 | Oh My Zsh | 補完・履歴・キー操作・Git alias とプラグイン | `~/.oh-my-zsh` |
 | fzf | Ctrl+R で履歴、Ctrl+T でパス挿入、Alt+C で移動 | `~/.fzf` |
+| fzf-tab | Tab 補完の候補を fzf で検索 | `${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/fzf-tab` |
 | Starship | 現在地・Git・実行結果のプロンプト | `~/.local/bin/starship` |
 | zoxide | `z` / `zi` で訪問したディレクトリへ移動 | `~/.local/bin/zoxide` |
 
-Oh My Zsh と fzf は公式リポジトリを clone します。fzf の `install --bin` はバイナリだけを取得します。
+Oh My Zsh・fzf・fzf-tab は公式リポジトリを clone します。fzf の `install --bin` はバイナリだけを取得します。
 Starship と zoxide は公式インストーラーを使います。zoxide のマニュアルは `~/.local/share/man` に入ります。
 入力候補の `zsh-autosuggestions` と構文色分けの `zsh-syntax-highlighting` は Oh My Zsh の同梱版です。
 追加の clone は不要です。不足しているツールは読み飛ばし、標準の補完・履歴検索を使えます。
 
 更新は `bash setup.sh update`、反映は `exec zsh` です。起動時にはネットワークへ接続しません。
-Oh My Zsh / fzf の更新は fast-forward に限定します。
-Starship / zoxide が導入先にあれば `install` では保持し、`update` で実行確認済みのバイナリへ置き換えます。
-導入先が symlink やディレクトリの場合、`update` は上書きせず停止します。
+Oh My Zsh・fzf・fzf-tab の更新は fast-forward に限定します。
+Starship・zoxide の `install` は既存の実行可能な通常ファイル（そこへの symlink を含む）を再利用します。
+同名のディレクトリや実行できないファイルがあれば、上書きせず停止します。
+`update` は実行確認済みのバイナリへ置き換えます。導入先が symlink や通常ファイル以外の場合は停止します。
 アンインストールは設定だけを復元し、ツールを残します。
 
 ## Emacs
