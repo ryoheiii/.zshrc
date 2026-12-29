@@ -51,10 +51,25 @@ fi
    変更点と検証結果を記載する。ローカルのマージと main への直接 push は省く。
 2. PR の head が承認済み SHA、base が検証した `origin/main` と一致し、必要なチェック・レビューを通ったことを確認する。
    GitHub のマージ操作に承認済み head SHA を指定し、履歴を保つマージコミット方式を使う。
-3. `git fetch origin` 後、承認済み SHA と PR のマージコミットが `origin/main` に含まれることを確認する。
-   メインチェックアウトで未コミット変更を保ちながら `git merge --ff-only origin/main` を実行し、SHA を照合する。
-4. 今回作成したリモートブランチが残っていれば、先端が承認済み SHA のままか確認して削除する。
-   下の「後片付け」に進む。PR 経由では `ship-state` を使わない。
+3. マージ後、`PR_HEAD` に承認済み SHA、`PR_MERGE` に GitHub が返したマージコミットの SHA を渡す。
+   メインチェックアウトが別ブランチや detached HEAD の場合は切り替えずに停止する。
+
+```bash
+set -eu
+MAIN_ROOT="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+git fetch origin main
+git merge-base --is-ancestor "$PR_HEAD" "$PR_MERGE"
+test "$(git rev-parse origin/main)" = "$PR_MERGE"
+DIRTY_BEFORE="$(git -C "$MAIN_ROOT" status --porcelain)"
+test "$(git -C "$MAIN_ROOT" branch --show-current)" = main
+git -C "$MAIN_ROOT" merge --ff-only "$PR_MERGE"
+test "$(git -C "$MAIN_ROOT" rev-parse main)" = "$PR_MERGE"
+DIRTY_AFTER="$(git -C "$MAIN_ROOT" status --porcelain)"
+test "$DIRTY_AFTER" = "$DIRTY_BEFORE"
+```
+
+今回作成したリモートブランチが残っていれば、先端が承認済み SHA のままか確認して削除する。
+「5. 後片付け」に進む。PR 経由では `ship-state` を使わない。
 
 ## 4. ローカルマージ時
 
