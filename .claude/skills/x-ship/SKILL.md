@@ -94,23 +94,36 @@ TASK_WORKTREE="$(git rev-parse --show-toplevel)"
 case "$TASK_BRANCH" in main|'') echo "停止: タスク worktree が必要です" >&2; exit 2;; esac
 test "$TASK_WORKTREE" != "$MAIN_ROOT"
 SHIP_STATE="$(git rev-parse --absolute-git-dir)/ship-state"
+BRANCH_SAFE="$(printf '%s' "$TASK_BRANCH" | tr '/' '-')"
+RECORD="$(git rev-parse --path-format=absolute --git-path "review-state/final-approval-${BRANCH_SAFE}")"
+APPROVED_HEAD="$(cat "$RECORD")"
+test "$(git rev-parse HEAD)" = "$APPROVED_HEAD"
 test "$(git -C "$MAIN_ROOT" branch --show-current)" = main
 # メインチェックアウトの未コミット変更（ユーザーの作業中の _zshrc など）は保持する。
 DIRTY_BEFORE="$(git -C "$MAIN_ROOT" status --porcelain)"
 git -C "$MAIN_ROOT" pull --ff-only origin main
 MAIN_HEAD="$(git -C "$MAIN_ROOT" rev-parse HEAD)"
 # このステップより前に main が更新されていた場合も検出する。
-git merge-base --is-ancestor "$MAIN_HEAD" "$TASK_BRANCH"
+git merge-base --is-ancestor "$MAIN_HEAD" "$APPROVED_HEAD"
 # マージが書き換えるファイルに未コミット変更があれば、git が拒否する前に止める。
 # rename は元と先の両方を照合する。見逃しても git 自身が上書きを拒否する。
-if [ -n "$DIRTY_BEFORE" ] && git diff --name-only --no-renames "$MAIN_HEAD" "$TASK_BRANCH" |
+if [ -n "$DIRTY_BEFORE" ] && git diff --name-only --no-renames "$MAIN_HEAD" "$APPROVED_HEAD" |
    grep -Fx -f <(printf '%s\n' "$DIRTY_BEFORE" | cut -c4- | sed 's/ -> /\n/'); then
   echo "停止: 上記のファイルはメインチェックアウトに未コミット変更があります" >&2
   exit 1
 fi
-git -C "$MAIN_ROOT" merge --ff-only "$TASK_BRANCH"
+# レビュー後の変更を検出し、ブランチが動いても承認済みのコミットだけを取り込む。
+TASK_STATUS="$(git status --porcelain)"
+test -z "$TASK_STATUS"
+test "$(git branch --show-current)" = "$TASK_BRANCH"
+test "$(git rev-parse HEAD)" = "$APPROVED_HEAD"
+test "$(cat "$RECORD")" = "$APPROVED_HEAD"
+test "$(git -C "$MAIN_ROOT" branch --show-current)" = main
+git -C "$MAIN_ROOT" merge --ff-only "$APPROVED_HEAD"
 MERGE_SHA="$(git -C "$MAIN_ROOT" rev-parse HEAD)"
-test "$(git -C "$MAIN_ROOT" status --porcelain)" = "$DIRTY_BEFORE"
+test "$MERGE_SHA" = "$APPROVED_HEAD"
+DIRTY_AFTER="$(git -C "$MAIN_ROOT" status --porcelain)"
+test "$DIRTY_AFTER" = "$DIRTY_BEFORE"
 umask 077
 printf 'MAIN_ROOT=%q\nTASK_BRANCH=%q\nTASK_WORKTREE=%q\nMERGE_SHA=%q\nSHIP_PUSH=%q\n' \
   "$MAIN_ROOT" "$TASK_BRANCH" "$TASK_WORKTREE" "$MERGE_SHA" "$SHIP_PUSH" > "$SHIP_STATE.tmp"
@@ -137,7 +150,7 @@ test "$(git branch --show-current)" = "$TASK_BRANCH"
 test "$(git rev-parse --show-toplevel)" = "$TASK_WORKTREE"
 test "$(git -C "$MAIN_ROOT" rev-parse HEAD)" = "$MERGE_SHA"
 if [ "$SHIP_PUSH" = no ]; then exit 0; fi
-git -C "$MAIN_ROOT" push origin main
+git -C "$MAIN_ROOT" push origin "$MERGE_SHA:refs/heads/main"
 test "$(git -C "$MAIN_ROOT" rev-parse origin/main)" = "$MERGE_SHA"
 ```
 
@@ -155,7 +168,14 @@ test -r "$SHIP_STATE"
 source "$SHIP_STATE"
 test "$(git branch --show-current)" = "$TASK_BRANCH"
 test "$(git rev-parse --show-toplevel)" = "$TASK_WORKTREE"
+test "$(git rev-parse HEAD)" = "$MERGE_SHA"
 git merge-base --is-ancestor "$TASK_BRANCH" main
+# 無視対象のローカル設定や成果物も worktree と一緒に消えるため、残っていれば保護する。
+REMAINING="$(git status --porcelain --ignored --untracked-files=all)"
+if [ -n "$REMAINING" ]; then
+  echo "停止: worktree に変更または管理外ファイルが残っています。" >&2
+  exit 1
+fi
 cd "$MAIN_ROOT"
 git worktree remove "$TASK_WORKTREE"
 # -d は upstream を優先する。main への取り込み確認済みの対象だけ解除する。
@@ -165,7 +185,8 @@ fi
 git branch -d "$TASK_BRANCH"
 ```
 
-- 削除が拒否されたら原因を確認して報告する。強制削除や他の worktree の整理は行わない。
+- 自分の一時物だけを片付けて再確認する。ユーザーのファイルが残る場合は保持して報告する。
+  強制削除や他の worktree の整理は行わない。
 - 承認記録と ship 状態は worktree と一緒に消える。今回のレビュー用一時ディレクトリも片付ける。
 
 ### 9. 報告
