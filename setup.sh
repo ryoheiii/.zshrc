@@ -33,7 +33,8 @@ esac
 [[ -n ${HOME:-} && $HOME == /* && -d $HOME ]] || fail 'HOME が有効な絶対パスではありません。'
 # zsh は ZDOTDIR が空文字の場合も HOME の設定を読まない。
 [[ ${ZDOTDIR-$HOME} == "$HOME" ]] || fail 'ZDOTDIR を解除するか HOME と同じ値にしてください。'
-repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+# 呼び出し元の CDPATH による別ディレクトリの選択や標準出力の混入を防ぐ。
+repo_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 package_archive=${2:-$repo_dir/package.tar.gz}
 source_file="$repo_dir/_zshrc"
 rc="$HOME/.zshrc"
@@ -75,6 +76,9 @@ sync_repo() {
         [[ ! -L $directory && -d $directory/.git ]] || fail "$directory は通常の Git checkout ではありません。"
         [[ $(git -C "$directory" config --get remote.origin.url) == "$url" ]] || fail "$directory の origin が公式 URL と異なります。"
         if [[ $action == update ]]; then
+            # 作業用ブランチや detached HEAD に公式 master を取り込まない。
+            [[ $(git -C "$directory" symbolic-ref -q HEAD) == refs/heads/master ]] ||
+                fail "$directory の master ブランチに切り替えてから更新してください。"
             require_clean_repo "$directory"
             git -C "$directory" pull --ff-only origin master
         fi
@@ -186,7 +190,8 @@ packing_package() (
     validate_package "$root"
     # 一時ファイルは出力先と同じファイルシステムに作り、圧縮成功後だけ公開する。
     temporary=$(mktemp "${package_archive}.XXXXXX")
-    tar -czf "$temporary" -C "$staging" zsh-package
+    # 配布元のユーザー名やグループ名、個別の ID は記録しない。
+    tar --owner=0 --group=0 --numeric-owner -czf "$temporary" -C "$staging" zsh-package
     mv -fT -- "$temporary" "$package_archive"
     temporary=''
     printf '梱包しました: %s\n設定リポジトリと一緒に配布してください。\n' "$package_archive"

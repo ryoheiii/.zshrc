@@ -245,6 +245,25 @@ SCRIPT
     [ "$(cat "$BACKUP/.zshrc")" = '元の設定' ]
 }
 
+@test "CDPATH が設定されていても相対パスで指定したスクリプトの配置先を使う" {
+    cd "$BATS_TEST_TMPDIR"
+    run -0 env CDPATH=. bash "config repo/setup.sh" install
+    [ "$(readlink "$HOME/.zshrc")" = "$SOURCE_FILE" ]
+}
+
+@test "update は依存先の別ブランチや detached HEAD を変更しない" {
+    run -0 bash "$SETUP_SCRIPT" install
+    local repo="$HOME/.oh-my-zsh" before
+    before=$(git -C "$repo" rev-parse HEAD)
+    git -C "$BATS_TEST_TMPDIR/upstream/ohmyzsh/ohmyzsh.git" commit -qm 更新 --allow-empty
+    git -C "$repo" switch -qc personal
+    run -1 bash "$SETUP_SCRIPT" update
+    [ "$(git -C "$repo" rev-parse HEAD)" = "$before" ]
+    git -C "$repo" switch -q --detach
+    run -1 bash "$SETUP_SCRIPT" update
+    [ "$(git -C "$repo" rev-parse HEAD)" = "$before" ]
+}
+
 @test "update は公式配布元の変更を取り込み、設定の退避には触らない" {
     printf '元の設定\n' > "$HOME/.zshrc"
     run -0 bash "$SETUP_SCRIPT" install

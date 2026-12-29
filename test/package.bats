@@ -37,6 +37,14 @@ offline_home() {
     printf '#!/bin/sh\nexit 98\n' > "$HOME/.oh-my-zsh/.git/hooks/post-checkout"
     chmod +x "$HOME/.oh-my-zsh/.git/hooks/post-checkout"
     run -0 pack
+    # 配布元のユーザー名・グループ名と ID をアーカイブに残さない。
+    python3 - "$ARCHIVE" <<'PYTHON'
+import sys
+import tarfile
+with tarfile.open(sys.argv[1]) as archive:
+    for item in archive:
+        assert not item.uname and not item.gname and item.uid == item.gid == 0
+PYTHON
     mkdir "$BATS_TEST_TMPDIR/inspect"
     tar -xzf "$ARCHIVE" -C "$BATS_TEST_TMPDIR/inspect"
     local omz="$BATS_TEST_TMPDIR/inspect/zsh-package/oh-my-zsh"
