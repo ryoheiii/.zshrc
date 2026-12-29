@@ -45,6 +45,48 @@ setup() {
     [ ! -w "$HOME/.zshrc.zwc" ]
 }
 
+@test "uninstall の途中で復元に失敗しても現行と退避済みの設定を保ち、再試行できる" {
+    printf '旧設定\n' > "$HOME/.zshrc"
+    printf '旧コンパイル結果\n' > "$HOME/.zshrc.zwc"
+    run -0 bash "$SETUP_SCRIPT" install
+    printf '現行コンパイル結果\n' > "$HOME/.zshrc.zwc"
+    cat > "$BATS_TEST_TMPDIR/mock-bin/mv" <<'SCRIPT'
+#!/usr/bin/env bash
+if [[ ${@: -2:1} == "$FAIL_SOURCE" ]]; then exit 1; fi
+exec /usr/bin/mv "$@"
+SCRIPT
+    chmod +x "$BATS_TEST_TMPDIR/mock-bin/mv"
+    for name in .zshrc .zshrc.zwc; do
+        run -1 env FAIL_SOURCE="$BACKUP/$name" bash "$SETUP_SCRIPT" uninstall
+        [ "$(readlink "$HOME/.zshrc")" = "$SOURCE_FILE" ]
+        [ "$(cat "$HOME/.zshrc.zwc")" = '現行コンパイル結果' ]
+        [ "$(cat "$BACKUP/.zshrc")" = '旧設定' ]
+        [ "$(cat "$BACKUP/.zshrc.zwc")" = '旧コンパイル結果' ]
+    done
+    run -0 bash "$SETUP_SCRIPT" uninstall
+    [ "$(cat "$HOME/.zshrc")" = '旧設定' ]
+    [ "$(cat "$HOME/.zshrc.zwc")" = '旧コンパイル結果' ]
+    [ ! -e "$BACKUP" ]
+}
+
+@test "uninstall は退避先を調べられない場合や別のファイルがある場合、復元前に停止する" {
+    printf '旧設定\n' > "$HOME/.zshrc"
+    run -0 bash "$SETUP_SCRIPT" install
+    # 権限のない退避先を、中身のない退避先と取り違えない。
+    if [ "$EUID" -ne 0 ]; then
+        chmod 000 "$BACKUP"
+        run bash "$SETUP_SCRIPT" uninstall
+        chmod 700 "$BACKUP"
+        [ "$status" -eq 1 ]
+        [ "$(readlink "$HOME/.zshrc")" = "$SOURCE_FILE" ]
+    fi
+    touch "$BACKUP/.extra"
+    run -1 bash "$SETUP_SCRIPT" uninstall
+    [ -f "$BACKUP/.extra" ]
+    [ "$(readlink "$HOME/.zshrc")" = "$SOURCE_FILE" ]
+    [ "$(cat "$BACKUP/.zshrc")" = '旧設定' ]
+}
+
 @test "ローカル設定をテンプレートから作成し、再導入・更新・削除でも編集内容を保持する" {
     run -0 bash "$SETUP_SCRIPT" install
     for name in _zshrc.env.local _zshrc.local; do

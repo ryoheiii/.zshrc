@@ -391,14 +391,31 @@ else
     # 別の設定へ差し替えられていたら、触らずに止まる。
     [[ -d $backup && ! -L $backup ]] || fail 'このスクリプトによる退避先がありません。'
     is_installed || fail "$rc のリンク先が変わっています。自動復元を中止しました。"
-    for name in .zshrc .zshrc.zwc; do
-        [[ ! -d $backup/$name || -L $backup/$name ]] || fail "$backup/$name はディレクトリです。"
+    # 権限不足で退避したファイルが見えないと、元の設定がないと誤認してしまう。
+    [[ -r $backup && -w $backup && -x $backup ]] || fail "$backup を確認・変更できません。"
+    # 復元後に退避先が空にならない場合は、設定を変更する前に止める。
+    shopt -s dotglob nullglob
+    for file in "$backup"/*; do
+        [[ $file == "$backup/.zshrc" || $file == "$backup/.zshrc.zwc" ]] ||
+            fail "$backup に退避した設定以外のファイルがあります。"
+        [[ ! -d $file || -L $file ]] || fail "$file はディレクトリです。"
     done
-    if exists "$compiled"; then unlink -- "$compiled"; fi
-    unlink -- "$rc"
-    for name in .zshrc .zshrc.zwc; do
-        if exists "$backup/$name"; then mv -- "$backup/$name" "$HOME/$name"; fi
-    done
+
+    # 元ファイルがあれば、現行ファイルを先に消さずに置き換える。
+    restore_file() {
+        if exists "$backup/$1"; then
+            mv -fT -- "$backup/$1" "$HOME/$1"
+        elif exists "$HOME/$1"; then
+            unlink -- "$HOME/$1"
+        fi
+    }
+    restore_file .zshrc
+    if ! restore_file .zshrc.zwc; then
+        # 2 件目で失敗したら、設定を再び退避してリンクを戻し再試行できるようにする。
+        if exists "$rc"; then mv -T -- "$rc" "$backup/.zshrc"; fi
+        ln -s -- "$source_file" "$rc"
+        fail 'コンパイル結果を復元できなかったため、導入中の状態へ戻しました。'
+    fi
     rmdir -- "$backup"
     printf '導入前の状態へ戻しました。新しいシェルを起動してください。\n'
 fi
