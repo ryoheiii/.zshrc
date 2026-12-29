@@ -48,8 +48,9 @@ Oh My Zsh を土台に、Starship・fzf・zoxide を組み合わせます。追�
 入力支援は行編集できる端末でだけ有効になります。
 共通する先頭部分がある候補は、最初の Tab でそこまで補完し、次の Tab で検索画面を開きます。
 fzf-tab が未導入なら標準の補完メニューへ戻ります。起動時のダウンロードはありません。
-Oh My Zsh の補完キャッシュは `${XDG_CACHE_HOME:-$HOME/.cache}/oh-my-zsh/.zcompdump` に保存し、
-OS 側の `.zcompdump` と分離します。プラグイン追加後も、毎回の補完キャッシュ再生成を防ぎます。
+Oh My Zsh の補完キャッシュは `${XDG_CACHE_HOME:-$HOME/.cache}/oh-my-zsh/` に保存します。
+行編集できる端末では `.zcompdump`、それ以外では `.zcompdump-basic` を使い、
+プラグインの異なる起動を繰り返しても互いのキャッシュや OS 側のキャッシュを作り直さずに済みます。
 展開には形式に応じた `tar`・`unzip`・`7z` などが必要です。コピーには利用可能なクリップボードが必要で、
 WSL では Windows の `clip.exe`・`powershell.exe` に対応します。パスは Linux 形式のままです。
 

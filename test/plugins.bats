@@ -194,19 +194,32 @@ PYTHON
     [ -z "$output" ]
 }
 
-@test "別プロセスで起動し直しても Oh My Zsh と OS の補完キャッシュを作り直さない" {
+@test "TTY の有無を切り替えても Oh My Zsh と OS の補完キャッシュを作り直さない" {
     run -0 python3 "$PTY_RUN" zsh -i -c '
         [[ $ZSH_COMPDUMP == "$ZSH_CACHE_DIR/.zcompdump" && -s $ZSH_COMPDUMP ]]
     '
     [ -z "$output" ]
     local cache="$XDG_CACHE_HOME/oh-my-zsh/.zcompdump"
-    local before system_before=''
+    local before basic_before system_before=''
     before=$(stat -c '%y:%i' "$cache")
     if [[ -f "$ZDOTDIR/.zcompdump" ]]; then
         system_before=$(stat -c '%y:%i' "$ZDOTDIR/.zcompdump")
     fi
+    # 画面用のプラグインが無い起動を挟んでも、それぞれ初回のキャッシュを再利用する。
+    run -0 zsh -i -c '
+        [[ $ZSH_COMPDUMP == "$ZSH_CACHE_DIR/.zcompdump-basic" && -s $ZSH_COMPDUMP ]] || exit 1
+        zns || exit 1
+        [[ $ZSH_COMPDUMP == "$ZSH_CACHE_DIR/.zcompdump-basic" ]]
+    '
+    [ -z "$output" ]
+    basic_before=$(stat -c '%y:%i' "$cache-basic")
     run -0 python3 "$PTY_RUN" zsh -i -c ':'
     [ -z "$output" ]
+    run -0 env TERM=dumb python3 "$PTY_RUN" zsh -i -c '
+        [[ $ZSH_COMPDUMP == "$ZSH_CACHE_DIR/.zcompdump-basic" ]]
+    '
+    [ -z "$output" ]
+    [ "$(stat -c '%y:%i' "$cache-basic")" = "$basic_before" ]
     [ "$(stat -c '%y:%i' "$cache")" = "$before" ]
     if [[ -n $system_before ]]; then
         [ "$(stat -c '%y:%i' "$ZDOTDIR/.zcompdump")" = "$system_before" ]

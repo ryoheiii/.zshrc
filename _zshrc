@@ -79,9 +79,8 @@ fi
 ### Oh My Zsh
 # 未指定なら標準の導入先を使う。
 export ZSH="${ZSH:-$HOME/.oh-my-zsh}"
-# 補完キャッシュを OS 側と分け、補完数の違いによる毎回の再生成を防ぐ。
+# 補完キャッシュの保存先を OS 側と分ける。
 ZSH_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/oh-my-zsh"
-ZSH_COMPDUMP="$ZSH_CACHE_DIR/.zcompdump"
 # 起動時の自動更新を止め、bash setup.sh update で更新する。
 zstyle ':omz:update' mode disabled
 # 引数まで展開するディレクトリ alias を無効にし、短縮操作は alias 節へまとめる。
@@ -114,8 +113,9 @@ if [ -f "$ZSH/oh-my-zsh.sh" ] && (( ! $+functions[omz] )); then
         plugins+=(vscode)
     fi
 
-    # 入力支援は行編集できる端末だけで使う。
+    # 入力支援は行編集できる端末だけで使う。プラグインで fpath が変わるため、補完キャッシュも分ける。
     if [[ -o zle && -t 0 && -t 1 && $TERM != dumb ]]; then
+        ZSH_COMPDUMP="$ZSH_CACHE_DIR/.zcompdump"
         # Esc を2回押すと、入力中のコマンドへ sudo を付ける。
         if __zshrc_has sudo && [ -f "$ZSH/plugins/sudo/sudo.plugin.zsh" ]; then
             plugins+=(sudo)
@@ -140,6 +140,8 @@ if [ -f "$ZSH/oh-my-zsh.sh" ] && (( ! $+functions[omz] )); then
         if [ -f "$ZSH/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.plugin.zsh" ]; then
             plugins+=(zsh-syntax-highlighting)
         fi
+    else
+        ZSH_COMPDUMP="$ZSH_CACHE_DIR/.zcompdump-basic"
     fi
 
     # 確定した一覧で、補完とプラグインを初期化する。
