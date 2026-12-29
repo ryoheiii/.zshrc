@@ -109,7 +109,7 @@ exec zsh
 |---|---|
 | 通常のセットアップ | `zsh git bash coreutils curl tar gzip ca-certificates` |
 | オフライン用の梱包・展開 | 上記に加えて `python3`（3.9 以上。アーカイブの検査用） |
-| 回帰テスト | `bats`（1.5 以上）、`python3` |
+| 回帰テスト | `bats`（1.5 以上）、`python3`（3.9 以上） |
 | 任意の追加ツール | `emacs`、fnm 導入時は `unzip` |
 
 clone にはリポジトリへのアクセス権と GitHub に登録した SSH 鍵が必要です。
@@ -257,7 +257,7 @@ fzf-tab の配置先は `${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/fzf-tab`
 依存リポジトリに未コミット変更がある場合、変更を確認できない場合、取得元が異なる場合は停止します。
 途中で失敗した場合、先に更新したツールは元へ戻りません。
 
-検証には bats-core 1.5 以上と Python 3（TTY 付き検査用）を使います。
+検証には bats-core 1.5 以上と Python 3.9 以上（TTY 付き検査とオフライン展開用）を使います。
 
 ```sh
 sudo apt install bats python3
